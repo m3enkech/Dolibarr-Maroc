@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -144,5 +145,60 @@ class RapprochementBancaireTest extends TestCase
         ])->json('token');
 
         $this->withToken($autre)->getJson("/api/v1/compta/rapprochement/{$statementId}")->assertNotFound();
+    }
+
+    public function test_l_a_nouveau_de_cloture_ne_double_pas_le_solde_et_ne_se_pointe_pas(): void
+    {
+        $banque = $this->comptes['5141'];
+        $an = now()->year - 1;
+        $suivante = $an + 1;
+
+        // Juin : 10 000 versés, pointés sur le relevé de juin.
+        $this->ecriture("{$an}-06-10", [
+            ['compte_id' => $banque, 'debit' => 10000, 'credit' => 0],
+            ['compte_id' => $this->comptes['1111'], 'debit' => 0, 'credit' => 10000],
+        ]);
+        $juin = $this->withToken($this->token)->post('/api/v1/compta/rapprochement/import', [
+            'compte_id' => $banque,
+            'fichier' => $this->releveCsv("Date,Libelle,Debit,Credit\n{$an}-06-10,Apport,,10000\n"),
+            'date_fin' => "{$an}-06-30",
+            'solde_final' => 10000,
+        ])->assertCreated()->json('data.statement.id');
+        $this->withToken($this->token)->postJson("/api/v1/compta/rapprochement/{$juin}/auto")->assertOk()->assertJsonPath('pointees', 1);
+
+        // Clôture : à-nouveau du 01/01, D 5141 10 000.
+        $this->withToken($this->token)->postJson('/api/v1/compta/exercices/cloturer', ['annee' => $an])->assertCreated();
+
+        // Relevé de janvier : un versement de 10 000 que le grand livre n'a pas
+        // encore. L'à-nouveau (10 000 aussi) ne doit pas lui servir de
+        // contrepartie, sinon le manque disparaît.
+        $import = $this->withToken($this->token)->post('/api/v1/compta/rapprochement/import', [
+            'compte_id' => $banque,
+            'fichier' => $this->releveCsv("Date,Libelle,Debit,Credit\n{$suivante}-01-15,Versement especes,,10000\n"),
+            'date_fin' => "{$suivante}-01-31",
+            'solde_final' => 20000,
+        ])->assertCreated();
+
+        // Solde comptable non doublé, et l'à-nouveau n'est pas « à pointer ».
+        $this->assertSame('10000.00', $import->json('data.soldes.comptable'));
+        $this->assertSame([], $import->json('data.ecritures_non_pointees'));
+
+        $statementId = $import->json('data.statement.id');
+        $auto = $this->withToken($this->token)->postJson("/api/v1/compta/rapprochement/{$statementId}/auto")->assertOk();
+        $this->assertSame(0, $auto->json('pointees'));
+        // Le versement reste « relevé non pointé » : l'écriture manquante se voit.
+        $this->assertSame('10000.00', $auto->json('data.soldes.releve_non_pointe'));
+        $this->assertFalse($auto->json('data.lignes.0.rapprochee'));
+
+        // Ni à la main : l'à-nouveau n'est pas une écriture à rapprocher.
+        $anId = DB::table('ecriture_lignes as el')
+            ->join('ecritures as e', 'e.id', '=', 'el.ecriture_id')
+            ->where('el.compte_id', $banque)
+            ->where('e.journal', 'AN')
+            ->value('el.id');
+        $this->assertNotNull($anId);
+        $this->withToken($this->token)->postJson("/api/v1/compta/rapprochement/lignes/{$auto->json('data.lignes.0.id')}/pointer", [
+            'ecriture_ligne_id' => $anId,
+        ])->assertUnprocessable()->assertJsonValidationErrors('ecriture_ligne_id');
     }
 }

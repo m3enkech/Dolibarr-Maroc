@@ -23,7 +23,7 @@ class EffetsController extends Controller
         $this->assertFeature($request);
 
         $effets = Effet::query()
-            ->with(['tiers', 'documentVente', 'documentAchat'])
+            ->with(['tiers', 'documentVente', 'documentAchat', 'compteTresorerie'])
             ->when($request->string('type')->isNotEmpty(), fn ($q) => $q->where('type', $request->string('type')))
             ->when($request->string('statut')->isNotEmpty(), fn ($q) => $q->where('statut', $request->string('statut')))
             ->orderBy('date_echeance')
@@ -52,14 +52,25 @@ class EffetsController extends Controller
     {
         $this->assertFeature($request);
 
-        return $this->render($this->service->encaisser($effet));
+        return $this->render($this->service->encaisser($effet, null, $this->compteTresorerie($request)));
     }
 
     public function payer(Request $request, Effet $effet): JsonResponse
     {
         $this->assertFeature($request);
 
-        return $this->render($this->service->payer($effet));
+        return $this->render($this->service->payer($effet, null, $this->compteTresorerie($request)));
+    }
+
+    /**
+     * Banque du mouvement, facultative : son existence (scopée) et son type
+     * sont vérifiés par le service, sous le droit des effets.
+     */
+    private function compteTresorerie(Request $request): ?int
+    {
+        $id = $request->validate(['compte_tresorerie_id' => ['nullable', 'integer']])['compte_tresorerie_id'] ?? null;
+
+        return $id === null ? null : (int) $id;
     }
 
     public function impaye(Request $request, Effet $effet): JsonResponse
@@ -71,7 +82,7 @@ class EffetsController extends Controller
 
     private function render(Effet $effet): JsonResponse
     {
-        return response()->json(['data' => new EffetResource($effet->load(['tiers', 'documentVente', 'documentAchat']))]);
+        return response()->json(['data' => new EffetResource($effet->load(['tiers', 'documentVente', 'documentAchat', 'compteTresorerie']))]);
     }
 
     private function assertFeature(Request $request): void

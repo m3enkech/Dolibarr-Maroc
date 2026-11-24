@@ -21,6 +21,9 @@ class StorePaiementRequest extends FormRequest
             'date_paiement' => ['nullable', 'date'],
             'reference' => ['nullable', 'string', 'max:255'],
             'note' => ['nullable', 'string', 'max:255'],
+            // Banque ou caisse : existence (scopée), état et compatibilité avec
+            // le mode vérifiés par le service (CompteDeReglement).
+            'compte_tresorerie_id' => ['nullable', 'integer'],
         ];
     }
 }

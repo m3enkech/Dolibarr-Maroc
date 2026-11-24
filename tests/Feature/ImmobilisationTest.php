@@ -183,6 +183,29 @@ class ImmobilisationTest extends TestCase
         ])->assertUnprocessable();
     }
 
+    public function test_le_prix_de_cession_va_sur_la_banque_par_defaut(): void
+    {
+        $token = $this->registerTenant('Tenant A', 'a@test.ma');
+        $immo = $this->creerImmo($token);
+
+        // Une autre banque désignée par défaut, l'ancienne désactivée : le
+        // prix ne doit plus tomber sur 5141 en dur.
+        $bmce = $this->withToken($token)->postJson('/api/v1/tresorerie/comptes', [
+            'type' => 'banque', 'libelle' => 'BMCE', 'est_defaut' => true,
+        ])->assertCreated()->json('data');
+        $principale = collect($this->withToken($token)->getJson('/api/v1/tresorerie/comptes')->json('data'))->firstWhere('compte.code', '5141');
+        $this->withToken($token)->putJson("/api/v1/tresorerie/comptes/{$principale['id']}", ['actif' => false])->assertOk();
+
+        $this->withToken($token)->postJson("/api/v1/compta/immobilisations/{$immo['id']}/ceder", [
+            'date_cession' => '2026-03-31', 'valeur_cession' => 5000, 'tva_rate' => 20,
+        ])->assertOk();
+
+        $lignes = collect(collect($this->withToken($token)->getJson('/api/v1/compta/ecritures?journal=BQ&search=CESSION')->json('data'))->first()['lignes']);
+        $this->assertSame($bmce['compte']['code'], '514101');
+        $this->assertSame('6000.00', $lignes->firstWhere('compte_code', '514101')['debit']);
+        $this->assertNull($lignes->firstWhere('compte_code', '5141'));
+    }
+
     public function test_cession_exoneree_sans_tva(): void
     {
         $token = $this->registerTenant('Tenant A', 'a@test.ma');

@@ -11,6 +11,7 @@ use App\Modules\Achats\Models\DocumentAchat;
 use App\Modules\Achats\Models\DocumentAchatLigne;
 use App\Modules\Achats\Models\PaiementFournisseur;
 use App\Modules\Catalogue\Models\Produit;
+use App\Modules\Tresorerie\Services\CompteDeReglement;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -24,7 +25,10 @@ class AchatService
 
     private const EPSILON = 0.0005;
 
-    public function __construct(private SequenceService $sequences) {}
+    public function __construct(
+        private SequenceService $sequences,
+        private CompteDeReglement $compteDeReglement,
+    ) {}
 
     public function create(array $data): DocumentAchat
     {
@@ -230,7 +234,15 @@ class AchatService
             ]);
         }
 
-        return DB::transaction(function () use ($document, $data) {
+        // Banque ou caisse d'où part l'argent, validée sous le droit des achats.
+        // Sans choix, le compte par défaut du mode, comme avant.
+        $compteTresorerie = $this->compteDeReglement->resoudre(
+            $data['compte_tresorerie_id'] ?? null,
+            $data['mode'],
+            CompteDeReglement::DECAISSEMENT,
+        );
+
+        return DB::transaction(function () use ($document, $data, $compteTresorerie) {
             $reste = $document->resteAPayer();
 
             if ((float) $data['montant'] > $reste + 0.001) {
@@ -243,6 +255,7 @@ class AchatService
                 'date_paiement' => $data['date_paiement'] ?? now()->toDateString(),
                 'montant' => $data['montant'],
                 'mode' => $data['mode'],
+                'compte_tresorerie_id' => $compteTresorerie?->id,
                 'reference' => $data['reference'] ?? null,
                 'note' => $data['note'] ?? null,
             ]);

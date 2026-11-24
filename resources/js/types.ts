@@ -154,6 +154,9 @@ export interface Paiement {
     mode: string;
     reference: string | null;
     note: string | null;
+    /** null : le compte par défaut du mode au moment du règlement. */
+    compte_tresorerie_id?: number | null;
+    compte_tresorerie?: CompteTresorerieResume | null;
 }
 
 export interface DocumentVente {
@@ -1003,6 +1006,9 @@ export interface Effet {
     en_retard: boolean;
     tiers: string | null;
     facture: string | null;
+    /** Banque du mouvement à l'échéance ; null = banque par défaut, ou effet encore en portefeuille. */
+    compte_tresorerie_id?: number | null;
+    compte_tresorerie?: CompteTresorerieResume | null;
     created_at: string;
 }
 
@@ -1027,3 +1033,140 @@ export interface Paginated<T> {
         total: number;
     };
 }
+
+/* ------------------------------------------------------------------ */
+/* Trésorerie                                                          */
+/* ------------------------------------------------------------------ */
+
+export type TypeTresorerie = 'banque' | 'caisse';
+
+/** Ce qu'un règlement montre de sa banque ou de sa caisse. */
+export interface CompteTresorerieResume {
+    id: number;
+    libelle: string;
+    type: TypeTresorerie;
+}
+
+/** Fiche d'une banque ou d'une caisse (gestion, domaine compta). */
+export interface CompteTresorerie extends CompteTresorerieResume {
+    etablissement: string | null;
+    /** Complet seulement pour qui peut modifier la fiche (compta en écriture) ; null sinon. */
+    rib: string | null;
+    rib_formate: string | null;
+    /** « 011 519 ••••5349 21 », pour tous : ce qu'une carte affiche. */
+    rib_masque: string | null;
+    swift: string | null;
+    actif: boolean;
+    est_defaut: boolean;
+    ordre: number;
+    compte: { id: number; code: string | null; label: string | null };
+    /** Sous-compte créé avec la fiche (514101…), et non un compte du plan rattaché. */
+    compte_genere: boolean;
+    a_des_mouvements: boolean;
+    /** Indicatif : le serveur tranche à la suppression. */
+    supprimable: boolean;
+}
+
+export interface DernierReleve {
+    id: number;
+    libelle: string;
+    date: string | null;
+    solde: string;
+    lignes: number;
+    lignes_rapprochees: number;
+    complet: boolean;
+}
+
+/** Une banque ou une caisse dans la position. Montants en chaînes à 2 décimales. */
+export interface LignePosition {
+    id: number;
+    type: TypeTresorerie;
+    libelle: string;
+    etablissement: string | null;
+    actif: boolean;
+    est_defaut: boolean;
+    compte: { id: number; code: string | null; label: string | null };
+    solde: string;
+    decouvert: boolean;
+    alerte: null | 'decouvert' | 'caisse_negative';
+    solde_il_y_a_30_jours: string;
+    variation_30_jours: string;
+    lignes_non_pointees: number;
+    dernier_releve: DernierReleve | null;
+}
+
+export interface PositionTresorerie {
+    au: string;
+    comptes: LignePosition[];
+    totaux: { banques: string; caisses: string; general: string; decouverts: number; montant_decouverts: string };
+    /** Classe 5 sans fiche (5111 toujours) : montrée à part, hors des totaux. */
+    hors_comptes: {
+        compte: { id: number; code: string; label: string };
+        nature: 'cheques_a_encaisser' | 'autre';
+        solde: string;
+        /** Transit des chèques seulement : reçus pas encore remis, émis qu'aucune banque n'a supportés. */
+        cheques?: { recus: string; emis: string };
+    }[];
+    total_classe_5: string;
+}
+
+export type PasSerie = 'jour' | 'semaine' | 'mois';
+
+export interface PointSerie {
+    /** '2026-11-22' (jour), '2026-W47' (semaine) ou '2026-11' (mois). */
+    periode: string;
+    debut: string;
+    fin: string;
+    entrees: string;
+    sorties: string;
+    solde: string;
+}
+
+export interface SerieTresorerie {
+    pas: PasSerie;
+    au: string;
+    points: PointSerie[];
+}
+
+export interface MouvementTresorerie {
+    id: number;
+    ecriture_id: number;
+    date: string;
+    journal: string;
+    numero: string | null;
+    libelle: string | null;
+    reference: string | null;
+    piece: { type: 'vente' | 'achat' | 'effet'; id: number; code: string; nature: string } | null;
+    tiers: { id: number; name: string } | null;
+    debit: string;
+    credit: string;
+    /** Solde cumulé APRÈS la ligne, juste d'une page à l'autre. */
+    solde: string;
+    pointee: boolean;
+}
+
+export interface MouvementsTresorerie {
+    data: MouvementTresorerie[];
+    meta: {
+        current_page: number;
+        last_page: number;
+        per_page: number;
+        total: number;
+        from: number | null;
+        to: number | null;
+        ordre: 'asc' | 'desc';
+        solde_debut: string;
+        solde_fin: string;
+    };
+}
+
+/** Comptes proposés à un règlement : sans solde ni RIB. */
+export interface ChoixComptesReglement {
+    data: (CompteTresorerieResume & { est_defaut: boolean })[];
+    /** Types admis par mode et par sens ; [] = aucun compte (chèque reçu → 5111). */
+    regles: Record<string, Record<SensReglement, TypeTresorerie[]>>;
+    /** Où va un règlement sans compte choisi, par mode : la fiche par défaut d'un type, ou le transit des chèques (5111). */
+    sans_choix: Record<string, TypeTresorerie | 'cheques'>;
+}
+
+export type SensReglement = 'encaissement' | 'decaissement';

@@ -73,6 +73,26 @@ class OuvertureTest extends TestCase
         $this->assertFalse($lignes->firstWhere('code', '3450')['existe']);
     }
 
+    public function test_preview_signale_un_code_qui_porte_deja_une_banque(): void
+    {
+        $token = $this->registerTenant('Tenant A', 'a@test.ma');
+        // « BMCE » reçoit le sous-compte 514101 — le format à 6 chiffres que
+        // les cabinets utilisent aussi pour leurs propres banques.
+        $this->withToken($token)->postJson('/api/v1/tresorerie/comptes', ['type' => 'banque', 'libelle' => 'BMCE'])->assertCreated();
+
+        $fichier = $this->fichierBalance([
+            ['514101', 'Attijariwafa', 50000, 0],
+            ['3421', 'Clients', 0, 0],
+            ['1111', 'Capital', 0, 50000],
+        ]);
+
+        $lignes = collect($this->withToken($token)->post('/api/v1/compta/ouverture/previsualiser', ['fichier' => $fichier])->assertOk()->json('lignes'));
+
+        // L'import versera cet à-nouveau sur BMCE : l'aperçu le dit.
+        $this->assertSame(['type' => 'banque', 'libelle' => 'BMCE'], $lignes->firstWhere('code', '514101')['tresorerie']);
+        $this->assertNull($lignes->firstWhere('code', '1111')['tresorerie']);
+    }
+
     public function test_import_creates_balanced_an_entry_dated_first_january(): void
     {
         $token = $this->registerTenant('Tenant A', 'a@test.ma');

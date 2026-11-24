@@ -8,8 +8,11 @@ use App\Modules\Compta\Models\ComptaMapping;
 use App\Modules\Compta\Models\Compte;
 use App\Modules\Compta\PlanComptableMarocain;
 use App\Modules\Compta\Services\ComptaService;
+use App\Modules\Tresorerie\Models\CompteTresorerie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ComptesController extends Controller
 {
@@ -85,7 +88,32 @@ class ComptesController extends Controller
             }],
         ]);
 
-        ComptaMapping::updateOrCreate(['cle' => $data['cle']], ['compte_id' => $data['compte_id']]);
+        $this->service->initialiserPlanComptable(); // la ligne à verrouiller existe
+
+        DB::transaction(function () use ($data) {
+            // Les mappings banque et caisse SONT les comptes de trésorerie par
+            // défaut (ComptesTresorerieService). Les pointer sur la fiche d'une
+            // caisse pour les banques, ou sur une fiche désactivée, rendrait le
+            // « défaut » d'un type introuvable dans sa propre liste.
+            //
+            // Contrôle et écriture sous le verrou du type, dans l'ordre de
+            // ComptesTresorerieService::verrouiller (mapping, puis fiche) : une
+            // désactivation envoyée en même temps ne peut pas passer entre les deux.
+            if (in_array($data['cle'], CompteTresorerie::TYPES, true)) {
+                ComptaMapping::where('cle', $data['cle'])->lockForUpdate()->first();
+                $fiche = CompteTresorerie::where('compte_id', $data['compte_id'])->lockForUpdate()->first();
+
+                if ($fiche !== null && ($fiche->type !== $data['cle'] || ! $fiche->actif)) {
+                    throw ValidationException::withMessages([
+                        'compte_id' => $fiche->type !== $data['cle']
+                            ? "Ce compte porte la {$fiche->type} « {$fiche->libelle} » : il ne peut pas recevoir les règlements par défaut d'un autre type."
+                            : "Ce compte porte « {$fiche->libelle} », désactivée : réactivez-la d'abord.",
+                    ]);
+                }
+            }
+
+            ComptaMapping::updateOrCreate(['cle' => $data['cle']], ['compte_id' => $data['compte_id']]);
+        });
 
         return $this->mappings();
     }

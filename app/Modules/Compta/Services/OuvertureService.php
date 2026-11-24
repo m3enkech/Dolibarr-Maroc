@@ -4,6 +4,7 @@ namespace App\Modules\Compta\Services;
 
 use App\Modules\Compta\Models\Compte;
 use App\Modules\Compta\Models\Ecriture;
+use App\Modules\Tresorerie\Models\CompteTresorerie;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -28,6 +29,16 @@ class OuvertureService
         $totalDebit = round(array_sum(array_map(fn ($l) => $l['debit'], $lignes)), 2);
         $totalCredit = round(array_sum(array_map(fn ($l) => $l['credit'], $lignes)), 2);
 
+        // Un code qui porte déjà une banque ou une caisse du module (514101
+        // généré pour « BMCE »…) : l'import y versera son à-nouveau. C'est
+        // voulu si la ligne EST cette banque, une fusion silencieuse si le
+        // cabinet a numéroté autrement — l'aperçu le dit, l'utilisateur juge.
+        $fiches = CompteTresorerie::query()
+            ->join('comptes', 'comptes.id', '=', 'comptes_tresorerie.compte_id')
+            ->whereIn('comptes.code', array_column($lignes, 'code'))
+            ->get(['comptes.code', 'comptes_tresorerie.type', 'comptes_tresorerie.libelle'])
+            ->keyBy('code');
+
         return [
             'lignes' => array_map(fn ($l) => [
                 'code' => $l['code'],
@@ -35,6 +46,9 @@ class OuvertureService
                 'debit' => number_format($l['debit'], 2, '.', ''),
                 'credit' => number_format($l['credit'], 2, '.', ''),
                 'existe' => Compte::where('code', $l['code'])->exists(),
+                'tresorerie' => $fiches->has($l['code'])
+                    ? ['type' => $fiches[$l['code']]->type, 'libelle' => $fiches[$l['code']]->libelle]
+                    : null,
             ], $lignes),
             'total_debit' => number_format($totalDebit, 2, '.', ''),
             'total_credit' => number_format($totalCredit, 2, '.', ''),

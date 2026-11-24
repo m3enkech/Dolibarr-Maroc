@@ -25,6 +25,12 @@ class EffetResource extends JsonResource
             'en_retard' => $enRetard,
             'tiers' => $this->whenLoaded('tiers', fn () => $this->tiers?->name),
             'facture' => $this->when(true, fn () => $this->documentVente?->code ?? $this->documentAchat?->code),
+            // Banque du mouvement à l'échéance ; null = banque par défaut (ou
+            // effet encore en portefeuille).
+            'compte_tresorerie_id' => $this->compte_tresorerie_id,
+            'compte_tresorerie' => $this->whenLoaded('compteTresorerie', fn () => $this->compteTresorerie
+                ? ['id' => $this->compteTresorerie->id, 'libelle' => $this->compteTresorerie->libelle, 'type' => $this->compteTresorerie->type]
+                : null),
             'created_at' => $this->created_at,
         ];
     }

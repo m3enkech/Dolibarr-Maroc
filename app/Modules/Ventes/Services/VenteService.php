@@ -4,6 +4,7 @@ namespace App\Modules\Ventes\Services;
 
 use App\Core\Sequences\SequenceService;
 use App\Modules\Catalogue\Models\Produit;
+use App\Modules\Tresorerie\Services\CompteDeReglement;
 use App\Modules\Ventes\Events\AvoirValide;
 use App\Modules\Ventes\Events\BonLivraisonValide;
 use App\Modules\Ventes\Events\CommandeValidee;
@@ -30,6 +31,7 @@ class VenteService
     public function __construct(
         private SequenceService $sequences,
         private \App\Modules\Catalogue\Services\TarifService $tarifs,
+        private CompteDeReglement $compteDeReglement,
     ) {}
 
     public function create(array $data): DocumentVente
@@ -521,7 +523,17 @@ class VenteService
             ]);
         }
 
-        return DB::transaction(function () use ($document, $data) {
+        // Banque ou caisse choisie : validée ici, sous le droit des ventes. Un
+        // avoir se rembourse — c'est une sortie, où un chèque est émis sur une
+        // banque ; un chèque reçu, lui, transite par 5111. Sans choix (caisse,
+        // abonnements, reprise), le compte par défaut du mode, comme avant.
+        $compteTresorerie = $this->compteDeReglement->resoudre(
+            $data['compte_tresorerie_id'] ?? null,
+            $data['mode'],
+            $document->type === DocumentVente::TYPE_AVOIR ? CompteDeReglement::DECAISSEMENT : CompteDeReglement::ENCAISSEMENT,
+        );
+
+        return DB::transaction(function () use ($document, $data, $compteTresorerie) {
             $reste = $document->resteAPayer();
 
             if ((float) $data['montant'] > $reste + 0.001) {
@@ -534,6 +546,7 @@ class VenteService
                 'date_paiement' => $data['date_paiement'] ?? now()->toDateString(),
                 'montant' => $data['montant'],
                 'mode' => $data['mode'],
+                'compte_tresorerie_id' => $compteTresorerie?->id,
                 'reference' => $data['reference'] ?? null,
                 'note' => $data['note'] ?? null,
                 // Session de caisse qui encaisse réellement l'argent : c'est

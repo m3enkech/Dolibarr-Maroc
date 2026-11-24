@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChampCompteReglement, LibelleCompteReglement, useCompteReglement } from '@/components/CompteReglement';
+import Surcouche from '@/components/Surcouche';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import type { Effet, EffetStatut, EffetType, Paginated } from '@/types';
@@ -25,11 +27,21 @@ export default function Effets() {
         placeholderData: keepPreviousData,
     });
 
+    // Banque du mouvement à l'échéance : une traite est domiciliée, seule une
+    // banque convient. Avec une seule banque, rien ne change : le bouton
+    // règle tout de suite, sur elle. Avec plusieurs, il ouvre une confirmation
+    // où la choisir (la banque par défaut présélectionnée).
+    const compteReglement = useCompteReglement(type === 'recevoir' ? 'encaissement' : 'decaissement', 'effet');
+    const [aRegler, setARegler] = useState<Effet | null>(null);
+
     const action = useMutation({
-        mutationFn: ({ id, verb }: { id: number; verb: string }) => api.post(`/effets/${id}/${verb}`),
+        mutationFn: ({ id, verb, body }: { id: number; verb: string; body?: Record<string, unknown> }) =>
+            api.post(`/effets/${id}/${verb}`, body ?? {}),
         onSuccess: () => {
             setError(null);
+            setARegler(null);
             queryClient.invalidateQueries({ queryKey: ['effets'] });
+            queryClient.invalidateQueries({ queryKey: ['tresorerie'] });
             queryClient.invalidateQueries({ queryKey: ['compta-balance-agee'] });
             queryClient.invalidateQueries({ queryKey: ['relances-a-relancer'] });
         },
@@ -40,6 +52,13 @@ export default function Effets() {
     });
 
     const isRecevoir = type === 'recevoir';
+    const regler = (effet: Effet) =>
+        compteReglement.visible
+            ? setARegler(effet)
+            : action.mutate({ id: effet.id, verb: isRecevoir ? 'encaisser' : 'payer' });
+    // La colonne « Banque » n'apparaît qu'une fois un effet réglé sur une
+    // banque CHOISIE : avec une seule banque, l'écran reste celui d'avant.
+    const avecBanque = (data ?? []).some((e) => e.compte_tresorerie);
     const totalPortefeuille = (data ?? [])
         .filter((e) => e.statut === 'portefeuille')
         .reduce((sum, e) => sum + parseFloat(e.montant), 0);
@@ -92,16 +111,17 @@ export default function Effets() {
                             <th className="px-4 py-3">Échéance</th>
                             <th className="px-4 py-3 text-right">Montant</th>
                             <th className="px-4 py-3">Statut</th>
+                            {avecBanque && <th className="px-4 py-3 text-start">Banque</th>}
                             <th className="px-4 py-3 text-right">Action</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                         {isLoading && (
-                            <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">Chargement…</td></tr>
+                            <tr><td colSpan={avecBanque ? 8 : 7} className="px-4 py-8 text-center text-slate-400">Chargement…</td></tr>
                         )}
                         {!isLoading && data?.length === 0 && (
                             <tr>
-                                <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                                <td colSpan={avecBanque ? 8 : 7} className="px-4 py-10 text-center text-slate-400">
                                     Aucun effet {isRecevoir ? 'à recevoir' : 'à payer'}. Tirez-en un depuis une
                                     facture ({isRecevoir ? 'Ventes' : 'Achats'}).
                                 </td>
@@ -128,16 +148,22 @@ export default function Effets() {
                                         {STATUTS[effet.statut].label}
                                     </span>
                                 </td>
+                                {avecBanque && (
+                                    <td className="px-4 py-2.5 text-slate-600">
+                                        {/* Seul un effet encaissé ou payé a touché une banque ;
+                                            un impayé est une OD client/effets, sans banque. */}
+                                        {effet.statut === 'encaisse' || effet.statut === 'paye' ? (
+                                            <LibelleCompteReglement compte={effet.compte_tresorerie} />
+                                        ) : (
+                                            <span className="text-slate-300">—</span>
+                                        )}
+                                    </td>
+                                )}
                                 <td className="px-4 py-2.5 text-right">
                                     {effet.statut === 'portefeuille' ? (
                                         <div className="flex items-center justify-end gap-2">
                                             <button
-                                                onClick={() =>
-                                                    action.mutate({
-                                                        id: effet.id,
-                                                        verb: isRecevoir ? 'encaisser' : 'payer',
-                                                    })
-                                                }
+                                                onClick={() => regler(effet)}
                                                 disabled={action.isPending}
                                                 className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
                                             >
@@ -164,6 +190,58 @@ export default function Effets() {
                     </tbody>
                 </table>
             </div>
+
+            {aRegler && (
+                <Surcouche onFermer={() => setARegler(null)} etiquettePar="effet-regler-titre">
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            action.mutate({
+                                id: aRegler.id,
+                                verb: isRecevoir ? 'encaisser' : 'payer',
+                                body: compteReglement.corps,
+                            });
+                        }}
+                        className="space-y-4"
+                    >
+                        <div>
+                            <h2 id="effet-regler-titre" className="text-lg font-semibold text-slate-900">
+                                {isRecevoir ? 'Encaisser' : 'Payer'} l'effet {aRegler.code}
+                            </h2>
+                            <p className="mt-1 text-sm text-slate-500">
+                                {aRegler.tiers ?? '—'} · échéance {aRegler.date_echeance} ·{' '}
+                                <span className="font-medium tabular-nums text-slate-900">{formatMAD(aRegler.montant)}</span>
+                            </p>
+                        </div>
+                        <ChampCompteReglement
+                            etat={compteReglement}
+                            id="effet-regler-compte"
+                            libelle={isRecevoir ? 'Banque créditée' : 'Banque débitée'}
+                        />
+                        {error && (
+                            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+                                {error}
+                            </p>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                type="submit"
+                                disabled={action.isPending}
+                                className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                                {action.isPending ? 'Enregistrement…' : isRecevoir ? 'Encaisser' : 'Payer'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setARegler(null)}
+                                className="rounded-md border border-slate-300 px-4 py-2 text-sm text-slate-600 transition hover:bg-slate-50"
+                            >
+                                Annuler
+                            </button>
+                        </div>
+                    </form>
+                </Surcouche>
+            )}
         </div>
     );
 }

@@ -5,6 +5,7 @@ namespace App\Modules\Effets\Models;
 use App\Core\Tenancy\BelongsToTenant;
 use App\Modules\Achats\Models\DocumentAchat;
 use App\Modules\Tiers\Models\Tiers;
+use App\Modules\Tresorerie\Models\CompteTresorerie;
 use App\Modules\Ventes\Models\DocumentVente;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable([
     'tiers_id', 'document_vente_id', 'document_achat_id', 'type', 'code',
     'montant', 'date_creation', 'date_echeance', 'statut', 'lettrage_code', 'regle_at',
+    'compte_tresorerie_id',
 ])]
 class Effet extends Model
 {
@@ -36,6 +38,7 @@ class Effet extends Model
             'date_creation' => 'date:Y-m-d',
             'date_echeance' => 'date:Y-m-d',
             'regle_at' => 'datetime',
+            'compte_tresorerie_id' => 'integer',
         ];
     }
 
@@ -52,6 +55,12 @@ class Effet extends Model
     public function documentAchat(): BelongsTo
     {
         return $this->belongsTo(DocumentAchat::class);
+    }
+
+    /** Banque du mouvement à l'échéance ; null = banque par défaut. */
+    public function compteTresorerie(): BelongsTo
+    {
+        return $this->belongsTo(CompteTresorerie::class);
     }
 
     public function isRecevoir(): bool

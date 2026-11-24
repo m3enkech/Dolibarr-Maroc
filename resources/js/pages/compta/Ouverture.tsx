@@ -9,6 +9,8 @@ interface LignePreview {
     debit: string;
     credit: string;
     existe: boolean;
+    /** Le code porte déjà une banque ou une caisse du module Trésorerie. */
+    tresorerie: { type: 'banque' | 'caisse'; libelle: string } | null;
 }
 
 interface Preview {
@@ -18,6 +20,13 @@ interface Preview {
     equilibre: boolean;
     ecart: string;
 }
+
+/** Même nom à la casse, aux accents et aux espaces près. */
+const memeNom = (a: string, b: string) => {
+    const plat = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+    return plat(a) === plat(b);
+};
 
 export default function Ouverture() {
     const [fichier, setFichier] = useState<File | null>(null);
@@ -138,7 +147,22 @@ export default function Ouverture() {
                                             </span>
                                         )}
                                     </td>
-                                    <td className="px-4 py-2 text-slate-700">{l.libelle || '—'}</td>
+                                    <td className="px-4 py-2 text-slate-700">
+                                        {l.libelle || '—'}
+                                        {/* L'à-nouveau ira sur cette banque ou cette caisse : voulu
+                                            si c'est elle, une fusion si le cabinet a numéroté
+                                            autrement — dit en clair, en orange quand les noms diffèrent. */}
+                                        {l.tresorerie && (
+                                            <span
+                                                className={`mt-0.5 block text-xs ${
+                                                    memeNom(l.libelle, l.tresorerie.libelle) ? 'text-slate-500' : 'font-medium text-amber-700'
+                                                }`}
+                                            >
+                                                Ira sur la {l.tresorerie.type} « {l.tresorerie.libelle} » de la trésorerie
+                                                {!memeNom(l.libelle, l.tresorerie.libelle) && " : vérifiez que c'est bien elle."}
+                                            </span>
+                                        )}
+                                    </td>
                                     <td className="px-4 py-2 text-right tabular-nums text-slate-700">
                                         {parseFloat(l.debit) > 0 ? formatMAD(l.debit) : ''}
                                     </td>

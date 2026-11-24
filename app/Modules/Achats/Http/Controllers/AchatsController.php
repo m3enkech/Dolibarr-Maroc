@@ -113,7 +113,7 @@ class AchatsController extends Controller
     {
         // `lignes.produit` : voir VentesController::show — l'article de chaque
         // ligne s'affiche en modification sans une requête par ligne.
-        return new DocumentAchatResource($document->load(['lignes.produit', 'tiers', 'entrepot', 'paiements', 'source']));
+        return new DocumentAchatResource($document->load(['lignes.produit', 'tiers', 'entrepot', 'paiements.compteTresorerie', 'source']));
     }
 
     public function update(UpdateDocumentAchatRequest $request, DocumentAchat $document): DocumentAchatResource
@@ -146,7 +146,7 @@ class AchatsController extends Controller
     {
         $this->service->ajouterPaiement($document, $request->validated());
 
-        return new DocumentAchatResource($document->fresh(['lignes', 'tiers', 'entrepot', 'paiements']));
+        return new DocumentAchatResource($document->fresh(['lignes', 'tiers', 'entrepot', 'paiements.compteTresorerie']));
     }
 
     /** Bon de commande / réception / facture fournisseur au format PDF. */

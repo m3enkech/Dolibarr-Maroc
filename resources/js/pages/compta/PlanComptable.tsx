@@ -40,6 +40,11 @@ export default function PlanComptable({
         onSuccess: () => {
             setError(null);
             queryClient.invalidateQueries({ queryKey: ['compta-mappings'] });
+            // Les mappings banque et caisse SONT les comptes de trésorerie par
+            // défaut : la position et la liste proposée aux règlements (son
+            // « par défaut ») changent avec eux.
+            queryClient.invalidateQueries({ queryKey: ['tresorerie'] });
+            queryClient.invalidateQueries({ queryKey: ['tresorerie-choix'] });
         },
         onError,
     });

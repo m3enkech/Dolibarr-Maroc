@@ -142,7 +142,7 @@ class VentesController extends Controller
         // `lignes.produit` : le formulaire de modification affiche l'article de
         // chaque ligne sans le relire une ligne à la fois (une requête ici,
         // au lieu d'une par ligne dans le navigateur).
-        return new DocumentVenteResource($document->load(['lignes.produit', 'tiers', 'paiements', 'source']));
+        return new DocumentVenteResource($document->load(['lignes.produit', 'tiers', 'paiements.compteTresorerie', 'source']));
     }
 
     public function update(UpdateDocumentVenteRequest $request, DocumentVente $document): DocumentVenteResource
@@ -198,7 +198,7 @@ class VentesController extends Controller
     {
         $this->service->ajouterPaiement($document, $request->validated());
 
-        return new DocumentVenteResource($document->fresh(['lignes', 'tiers', 'paiements']));
+        return new DocumentVenteResource($document->fresh(['lignes', 'tiers', 'paiements.compteTresorerie']));
     }
 
     public function efacture(DocumentVente $document, EFactureService $efacture)

@@ -30,4 +30,24 @@ class Exercice extends Model
     {
         return $this->belongsTo(Ecriture::class, 'ecriture_an_id');
     }
+
+    /**
+     * Écritures d'à-nouveaux posées par une CLÔTURE (de l'entreprise courante).
+     * Elles recopient au 01/01 un solde que l'historique porte déjà : tout
+     * calcul qui somme un compte depuis l'origine (position de trésorerie,
+     * rapprochement bancaire) doit les écarter, sous peine de le doubler. Les
+     * à-nouveaux d'une reprise de balance (OuvertureService), sans historique
+     * derrière eux, ne sont pas concernés.
+     *
+     * @return list<int>
+     */
+    public static function ecrituresANouveauDeCloture(): array
+    {
+        return static::query()
+            ->whereNotNull('ecriture_an_id')
+            ->pluck('ecriture_an_id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+    }
 }

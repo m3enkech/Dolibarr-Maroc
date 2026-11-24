@@ -69,6 +69,11 @@ class DocumentVenteResource extends JsonResource
                     'mode' => $paiement->mode,
                     'reference' => $paiement->reference,
                     'note' => $paiement->note,
+                    // null = compte par défaut du mode au moment du règlement.
+                    'compte_tresorerie_id' => $paiement->compte_tresorerie_id,
+                    'compte_tresorerie' => $paiement->relationLoaded('compteTresorerie') && $paiement->compteTresorerie
+                        ? ['id' => $paiement->compteTresorerie->id, 'libelle' => $paiement->compteTresorerie->libelle, 'type' => $paiement->compteTresorerie->type]
+                        : null,
                 ]),
             ),
             'montant_paye' => $this->when(

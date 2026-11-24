@@ -43,6 +43,7 @@ import Relances from '@/pages/relances/Relances';
 import StockPage from '@/pages/stock/StockPage';
 import Adhesions from '@/pages/tiers/Adhesions';
 import TiersForm from '@/pages/tiers/TiersForm';
+import TresoreriePage from '@/pages/tresorerie/TresoreriePage';
 import Tiers360 from '@/pages/tiers/Tiers360';
 import TiersEspace, { TiersAucunChoisi } from '@/pages/tiers/TiersEspace';
 import VenteDetail from '@/pages/ventes/VenteDetail';
@@ -157,6 +158,7 @@ function App() {
                             <Route path="/crm/opportunites/:id" element={<OpportuniteDetail />} />
                             <Route path="/effets" element={<Effets />} />
                             <Route path="/compta" element={<ComptaPage />} />
+                            <Route path="/tresorerie" element={<TresoreriePage />} />
                             <Route path="/equipe" element={<Equipe />} />
                             <Route path="/superadmin" element={<Superadmin />} />
                             <Route path="/profil" element={<Profil />} />

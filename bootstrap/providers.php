@@ -18,6 +18,7 @@ use App\Modules\Relances\RelancesServiceProvider;
 use App\Modules\Stock\StockServiceProvider;
 use App\Modules\Superadmin\SuperadminServiceProvider;
 use App\Modules\Tiers\TiersServiceProvider;
+use App\Modules\Tresorerie\TresorerieServiceProvider;
 use App\Modules\Ventes\VentesServiceProvider;
 use App\Providers\AppServiceProvider;
 
@@ -32,6 +33,7 @@ return [
     AchatsServiceProvider::class,
     StockServiceProvider::class,
     ComptaServiceProvider::class,
+    TresorerieServiceProvider::class,
     PosServiceProvider::class,
     ParametresServiceProvider::class,
     RelancesServiceProvider::class,

@@ -11,6 +11,7 @@ use App\Modules\Compta\Models\Ecriture;
 use App\Modules\Compta\Models\EcritureLigne;
 use App\Modules\Compta\Models\Exercice;
 use App\Modules\Compta\PlanComptableMarocain;
+use App\Modules\Tresorerie\Models\CompteTresorerie;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Models\Paiement;
 use Illuminate\Support\Carbon;
@@ -98,6 +99,30 @@ class ComptaService
         }
 
         return $mapping->compte;
+    }
+
+    /** Clé de mapping qui reçoit un règlement de ce mode quand aucun compte n'est choisi. */
+    public static function cleDuMode(string $mode): string
+    {
+        return self::MODE_VERS_MAPPING[$mode] ?? 'banque';
+    }
+
+    /**
+     * Compte comptable d'un règlement : celui de la trésorerie CHOISIE, sinon
+     * le compte par défaut de la clé (mapping) — exactement le comportement
+     * d'avant les comptes de trésorerie, mapping modifié compris.
+     *
+     * Le choix a été validé à l'enregistrement du règlement (existe chez
+     * l'entreprise, actif, compatible avec le mode : CompteDeReglement) ; ici
+     * on ne fait que le suivre. findOrFail scopé : un id étranger n'écrit rien.
+     */
+    public function compteDeTresorerie(?int $compteTresorerieId, string $cleParDefaut): Compte
+    {
+        if ($compteTresorerieId === null) {
+            return $this->compteParDefaut($cleParDefaut);
+        }
+
+        return CompteTresorerie::with('compte')->findOrFail($compteTresorerieId)->compte;
     }
 
     /**
@@ -270,7 +295,7 @@ class ComptaService
 
     /**
      * Écriture d'encaissement (journal BQ) :
-     *   Débit  5141/5161/5111 selon le mode de paiement
+     *   Débit  compte de la trésorerie choisie, sinon 5141/5161/5111 selon le mode
      *   Crédit 3421 Clients
      * Pour un avoir, le paiement est un remboursement : écriture inversée
      * (débit clients, crédit trésorerie).
@@ -281,7 +306,7 @@ class ComptaService
         $montant = (float) $paiement->montant;
         $estAvoir = $document->type === DocumentVente::TYPE_AVOIR;
 
-        $tresorerie = ['compte' => $this->compteParDefaut($cle), 'debit' => $estAvoir ? 0 : $montant, 'credit' => $estAvoir ? $montant : 0];
+        $tresorerie = ['compte' => $this->compteDeTresorerie($paiement->compte_tresorerie_id, $cle), 'debit' => $estAvoir ? 0 : $montant, 'credit' => $estAvoir ? $montant : 0];
         $clients = ['compte' => $this->compteParDefaut('clients'), 'debit' => $estAvoir ? $montant : 0, 'credit' => $estAvoir ? 0 : $montant, 'tiers_id' => $document->tiers_id];
 
         return $this->creerEcriture(
@@ -355,7 +380,7 @@ class ComptaService
     /**
      * Écriture de décaissement (journal BQ) :
      *   Débit  4411 Fournisseurs
-     *   Crédit 5141/5161/5111 selon le mode de paiement
+     *   Crédit compte de la trésorerie choisie, sinon 5141/5161/5111 selon le mode
      */
     public function ecrireDecaissement(
         PaiementFournisseur $paiement,
@@ -369,7 +394,7 @@ class ComptaService
             libelle: "Règlement fournisseur {$document->code} — ".($paiement->reference ?: $paiement->mode),
             lignes: [
                 ['compte' => $this->compteParDefaut('fournisseurs'), 'debit' => (float) $paiement->montant, 'credit' => 0, 'tiers_id' => $document->tiers_id],
-                ['compte' => $this->compteParDefaut($cle), 'debit' => 0, 'credit' => (float) $paiement->montant],
+                ['compte' => $this->compteDeTresorerie($paiement->compte_tresorerie_id, $cle), 'debit' => 0, 'credit' => (float) $paiement->montant],
             ],
             reference: $document->code,
             isAuto: true,

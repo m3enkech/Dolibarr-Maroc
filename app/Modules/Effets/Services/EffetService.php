@@ -9,6 +9,7 @@ use App\Modules\Compta\Models\EcritureLigne;
 use App\Modules\Compta\Services\ComptaService;
 use App\Modules\Compta\Services\LettrageService;
 use App\Modules\Effets\Models\Effet;
+use App\Modules\Tresorerie\Services\CompteDeReglement;
 use App\Modules\Ventes\Models\DocumentVente;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -29,6 +30,7 @@ class EffetService
         private SequenceService $sequences,
         private ComptaService $compta,
         private LettrageService $lettrage,
+        private CompteDeReglement $compteDeReglement,
     ) {}
 
     /* ------------------------------------------------------------------ */
@@ -150,31 +152,37 @@ class EffetService
     /* Règlement à l'échéance                                              */
     /* ------------------------------------------------------------------ */
 
-    /** Encaissement d'un effet à recevoir (3425 → banque). */
-    public function encaisser(Effet $effet, ?string $date = null): Effet
+    /**
+     * Encaissement d'un effet à recevoir (3425 → banque) : sur la banque
+     * choisie, sinon la banque par défaut. Une traite est domiciliée : jamais
+     * une caisse (CompteDeReglement, pseudo-mode « effet »).
+     */
+    public function encaisser(Effet $effet, ?string $date = null, ?int $compteTresorerieId = null): Effet
     {
         $this->assertPortefeuille($effet, Effet::TYPE_RECEVOIR);
+        $banque = $this->compteDeReglement->resoudre($compteTresorerieId, CompteDeReglement::MODE_EFFET, CompteDeReglement::ENCAISSEMENT);
 
         $this->compta->ecrire(
             Ecriture::JOURNAL_TRESORERIE,
             $date ?? now()->toDateString(),
             "Encaissement effet {$effet->code}",
             [
-                ['compte' => $this->compta->compteParDefaut('banque'), 'debit' => (float) $effet->montant, 'credit' => 0],
+                ['compte' => $this->compta->compteDeTresorerie($banque?->id, 'banque'), 'debit' => (float) $effet->montant, 'credit' => 0],
                 ['compte' => $this->compta->compteParCode(self::EFFETS_RECEVOIR), 'debit' => 0, 'credit' => (float) $effet->montant, 'tiers_id' => $effet->tiers_id],
             ],
             reference: $effet->code,
         );
 
-        $effet->update(['statut' => Effet::STATUT_ENCAISSE, 'regle_at' => now()]);
+        $effet->update(['statut' => Effet::STATUT_ENCAISSE, 'regle_at' => now(), 'compte_tresorerie_id' => $banque?->id]);
 
         return $effet->refresh();
     }
 
-    /** Paiement d'un effet à payer (banque → 4412). */
-    public function payer(Effet $effet, ?string $date = null): Effet
+    /** Paiement d'un effet à payer (banque → 4412), banque choisie ou par défaut. */
+    public function payer(Effet $effet, ?string $date = null, ?int $compteTresorerieId = null): Effet
     {
         $this->assertPortefeuille($effet, Effet::TYPE_PAYER);
+        $banque = $this->compteDeReglement->resoudre($compteTresorerieId, CompteDeReglement::MODE_EFFET, CompteDeReglement::DECAISSEMENT);
 
         $this->compta->ecrire(
             Ecriture::JOURNAL_TRESORERIE,
@@ -182,12 +190,12 @@ class EffetService
             "Paiement effet {$effet->code}",
             [
                 ['compte' => $this->compta->compteParCode(self::EFFETS_PAYER), 'debit' => (float) $effet->montant, 'credit' => 0, 'tiers_id' => $effet->tiers_id],
-                ['compte' => $this->compta->compteParDefaut('banque'), 'debit' => 0, 'credit' => (float) $effet->montant],
+                ['compte' => $this->compta->compteDeTresorerie($banque?->id, 'banque'), 'debit' => 0, 'credit' => (float) $effet->montant],
             ],
             reference: $effet->code,
         );
 
-        $effet->update(['statut' => Effet::STATUT_PAYE, 'regle_at' => now()]);
+        $effet->update(['statut' => Effet::STATUT_PAYE, 'regle_at' => now(), 'compte_tresorerie_id' => $banque?->id]);
 
         return $effet->refresh();
     }

@@ -255,10 +255,13 @@ class ImmobilisationService
                 "CESSION-{$immo->code}",
             );
 
-            // 2. Produit de cession (encaissé en banque) : 5141 TTC / 7511 HT + 4441 TVA collectée.
+            // 2. Produit de cession (encaissé en banque) : banque TTC / 7511 HT + 4441 TVA collectée.
+            // La banque PAR DÉFAUT (mapping, 5141 à l'origine) et non 5141 en
+            // dur : une fois une autre banque désignée par défaut, le prix
+            // arrivait sur une banque peut-être désactivée.
             if ($prix > self::EPSILON) {
                 $lignesProduit = [
-                    ['compte' => $this->compta->compteParCode('5141'), 'debit' => $ttc, 'credit' => 0],
+                    ['compte' => $this->compta->compteParDefaut('banque'), 'debit' => $ttc, 'credit' => 0],
                     ['compte' => $this->compta->compteParCode('7513'), 'debit' => 0, 'credit' => $prix],
                 ];
                 if ($tva > self::EPSILON) {

@@ -6,6 +6,7 @@ import { formatMAD, formatTva } from '@/lib/format';
 import { ACHAT_TYPE_LABELS, achatStatutClasses, achatStatutLabel } from '@/pages/achats/common';
 import { MODES_PAIEMENT } from '@/pages/ventes/common';
 import { useFeatures } from '@/lib/features';
+import { ChampCompteReglement, LibelleCompteReglement, useCompteReglement } from '@/components/CompteReglement';
 import type { DocumentAchat } from '@/types';
 
 export default function AchatDetail() {
@@ -25,6 +26,11 @@ export default function AchatDetail() {
             return data.data;
         },
     });
+
+    // Banque ou caisse d'où part le règlement — un chèque émis part d'une
+    // banque. Le champ ne se montre que s'il y a un choix à faire.
+    const regle = Boolean(doc && doc.type === 'facture' && !['brouillon', 'paye'].includes(doc.statut));
+    const compteReglement = useCompteReglement('decaissement', mode, regle);
 
     const invalidate = () => {
         queryClient.invalidateQueries({ queryKey: ['achats'] });
@@ -90,8 +96,20 @@ export default function AchatDetail() {
     const ajouterPaiement = (e: FormEvent) => {
         e.preventDefault();
         action.mutate(
-            { path: 'paiements', body: { montant: parseFloat(montant), mode, reference: reference || null } },
-            { onSuccess: () => { setMontant(''); setReference(''); setError(null); invalidate(); } },
+            {
+                path: 'paiements',
+                body: { montant: parseFloat(montant), mode, reference: reference || null, ...compteReglement.corps },
+            },
+            {
+                onSuccess: () => {
+                    setMontant('');
+                    setReference('');
+                    setError(null);
+                    invalidate();
+                    // La position de trésorerie a bougé.
+                    queryClient.invalidateQueries({ queryKey: ['tresorerie'] });
+                },
+            },
         );
     };
 
@@ -104,6 +122,9 @@ export default function AchatDetail() {
     const peutFacturer =
         (isCommande && ['valide', 'recue_partielle', 'recue'].includes(doc.statut)) ||
         (doc.type === 'reception' && doc.statut === 'valide');
+    // La colonne « Compte » n'apparaît qu'une fois un règlement passé sur un
+    // compte CHOISI : avec une seule banque et une seule caisse, rien ne change.
+    const avecCompte = doc.paiements?.some((p) => p.compte_tresorerie) ?? false;
 
     const btn = 'rounded-md px-3 py-1.5 text-sm font-medium transition';
     const btnPrimary = `${btn} bg-emerald-600 text-white hover:bg-emerald-700`;
@@ -277,28 +298,37 @@ export default function AchatDetail() {
                     </div>
 
                     {(doc.paiements?.length ?? 0) > 0 && (
-                        <table className="mb-4 w-full text-left text-sm">
-                            <thead className="text-xs uppercase tracking-wide text-slate-500">
-                                <tr>
-                                    <th className="pb-2">Date</th>
-                                    <th className="pb-2">Mode</th>
-                                    <th className="pb-2">Référence</th>
-                                    <th className="pb-2 text-right">Montant</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                                {doc.paiements?.map((paiement) => (
-                                    <tr key={paiement.id}>
-                                        <td className="py-2 text-slate-600">{paiement.date_paiement}</td>
-                                        <td className="py-2 text-slate-600">{MODES_PAIEMENT[paiement.mode] ?? paiement.mode}</td>
-                                        <td className="py-2 text-slate-500">{paiement.reference ?? '—'}</td>
-                                        <td className="py-2 text-right tabular-nums font-medium text-slate-900">
-                                            {formatMAD(paiement.montant)}
-                                        </td>
+                        // Défilant : avec la colonne « Compte », le tableau dépasse un téléphone.
+                        <div className="mb-4 overflow-x-auto">
+                            <table className="w-full text-left text-sm">
+                                <thead className="text-xs uppercase tracking-wide text-slate-500">
+                                    <tr>
+                                        <th className="pb-2">Date</th>
+                                        <th className="pb-2">Mode</th>
+                                        <th className="pb-2">Référence</th>
+                                        {avecCompte && <th className="pb-2 text-start">Compte</th>}
+                                        <th className="pb-2 text-right">Montant</th>
                                     </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {doc.paiements?.map((paiement) => (
+                                        <tr key={paiement.id}>
+                                            <td className="whitespace-nowrap py-2 pe-3 text-slate-600">{paiement.date_paiement}</td>
+                                            <td className="py-2 pe-3 text-slate-600">{MODES_PAIEMENT[paiement.mode] ?? paiement.mode}</td>
+                                            <td className="py-2 pe-3 text-slate-500">{paiement.reference ?? '—'}</td>
+                                            {avecCompte && (
+                                                <td className="py-2 pe-3 text-slate-600">
+                                                    <LibelleCompteReglement compte={paiement.compte_tresorerie} />
+                                                </td>
+                                            )}
+                                            <td className="whitespace-nowrap py-2 text-right tabular-nums font-medium text-slate-900">
+                                                {formatMAD(paiement.montant)}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
                     )}
 
                     {doc.statut !== 'paye' && (
@@ -316,8 +346,11 @@ export default function AchatDetail() {
                                 />
                             </div>
                             <div>
-                                <label className="mb-1 block text-xs font-medium text-slate-600">Mode</label>
+                                <label htmlFor="achat-paiement-mode" className="mb-1 block text-xs font-medium text-slate-600">
+                                    Mode
+                                </label>
                                 <select
+                                    id="achat-paiement-mode"
                                     value={mode}
                                     onChange={(e) => setMode(e.target.value)}
                                     className="rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
@@ -338,6 +371,7 @@ export default function AchatDetail() {
                                     className="w-44 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                                 />
                             </div>
+                            <ChampCompteReglement etat={compteReglement} id="achat-paiement-compte" />
                             <button type="submit" disabled={action.isPending} className={btnPrimary}>
                                 Régler
                             </button>

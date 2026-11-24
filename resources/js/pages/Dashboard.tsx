@@ -14,12 +14,15 @@ function KpiCard({
     kpi,
     tone = 'slate',
     sub,
+    to,
 }: {
     label: string;
     value: string;
     kpi?: DashboardKpi;
     tone?: 'slate' | 'emerald' | 'amber' | 'red';
     sub?: string;
+    /** Présent : la carte mène à l'écran qui détaille le chiffre. */
+    to?: string;
 }) {
     const v = kpi?.variation_pct;
     const hausse = typeof v === 'number' && v > 0;
@@ -31,9 +34,17 @@ function KpiCard({
         red: 'text-red-600',
     }[tone];
 
-    return (
-        <div className="rounded-xl bg-white p-5 shadow-sm">
-            <div className="text-sm text-slate-500">{label}</div>
+    const contenu = (
+        <>
+            <div className="flex items-center justify-between gap-2 text-sm text-slate-500">
+                {label}
+                {/* La flèche suit le sens de lecture : retournée en arabe. */}
+                {to && (
+                    <span className="text-slate-400 transition group-hover:text-emerald-600 rtl:rotate-180" aria-hidden>
+                        →
+                    </span>
+                )}
+            </div>
             <div className={`mt-1 text-2xl font-semibold ${toneCls}`}>{value}</div>
             <div className="mt-1 flex items-center gap-2 text-xs">
                 {typeof v === 'number' && (
@@ -43,7 +54,18 @@ function KpiCard({
                 )}
                 {sub && <span className="text-slate-400">{sub}</span>}
             </div>
-        </div>
+        </>
+    );
+
+    return to ? (
+        <Link
+            to={to}
+            className="group block rounded-xl bg-white p-5 shadow-sm ring-emerald-500 transition hover:ring-1 focus-visible:outline-none focus-visible:ring-2"
+        >
+            {contenu}
+        </Link>
+    ) : (
+        <div className="rounded-xl bg-white p-5 shadow-sm">{contenu}</div>
     );
 }
 
@@ -129,7 +151,7 @@ function TopList({ items }: { items: { name: string; total: number }[] }) {
 
 export default function Dashboard() {
     const t = useT();
-    const { tenant } = useAuth();
+    const { tenant, can } = useAuth();
 
     const { data, isLoading } = useQuery({
         queryKey: ['dashboard'],
@@ -173,7 +195,16 @@ export default function Dashboard() {
                 {k.encaissements_mois && (
                     <KpiCard label={t("Encaissements du mois")} value={formatMAD(k.encaissements_mois.value)} kpi={k.encaissements_mois} sub={t("vs mois préc.")} />
                 )}
-                {k.tresorerie && <KpiCard label={t("Trésorerie")} value={formatMAD(k.tresorerie.value)} />}
+                {/* Le total « Trésorerie disponible » de l'écran de trésorerie
+                    (banques et caisses à ce jour), où la carte mène : le même
+                    chiffre des deux côtés. Écran réservé au domaine compta. */}
+                {k.tresorerie && (
+                    <KpiCard
+                        label={t("Trésorerie")}
+                        value={formatMAD(k.tresorerie.value)}
+                        to={can('compta') ? '/tresorerie' : undefined}
+                    />
+                )}
                 {k.resultat && (
                     <KpiCard
                         label={t("Résultat (année)")}

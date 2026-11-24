@@ -8,6 +8,7 @@ import { useFeatures } from '@/lib/features';
 import { useAuth } from '@/lib/auth';
 import { etatEcheance } from '@/lib/echeance';
 import { BoutonWhatsApp, HistoriqueEnvoisWhatsApp } from '@/components/EnvoiWhatsApp';
+import { ChampCompteReglement, LibelleCompteReglement, useCompteReglement } from '@/components/CompteReglement';
 import type { DocumentVente } from '@/types';
 
 export default function VenteDetail() {
@@ -28,6 +29,13 @@ export default function VenteDetail() {
             return data.data;
         },
     });
+
+    // Banque ou caisse du règlement. Un avoir se REMBOURSE : c'est une sortie,
+    // et un chèque émis peut alors partir d'une banque choisie (un chèque
+    // reçu, lui, transite par 5111). Le champ ne se montre que s'il y a un
+    // choix à faire.
+    const regle = Boolean(doc && ['facture', 'avoir'].includes(doc.type) && !['brouillon', 'paye'].includes(doc.statut));
+    const compteReglement = useCompteReglement(doc?.type === 'avoir' ? 'decaissement' : 'encaissement', mode, regle);
 
     const invalidate = () => {
         queryClient.invalidateQueries({ queryKey: ['ventes'] });
@@ -126,8 +134,20 @@ export default function VenteDetail() {
     const ajouterPaiement = (e: FormEvent) => {
         e.preventDefault();
         action.mutate(
-            { path: 'paiements', body: { montant: parseFloat(montant), mode, reference: reference || null } },
-            { onSuccess: () => { setMontant(''); setReference(''); setError(null); invalidate(); } },
+            {
+                path: 'paiements',
+                body: { montant: parseFloat(montant), mode, reference: reference || null, ...compteReglement.corps },
+            },
+            {
+                onSuccess: () => {
+                    setMontant('');
+                    setReference('');
+                    setError(null);
+                    invalidate();
+                    // La position de trésorerie a bougé.
+                    queryClient.invalidateQueries({ queryKey: ['tresorerie'] });
+                },
+            },
         );
     };
 
@@ -150,6 +170,9 @@ export default function VenteDetail() {
         parseFloat(doc.reste_a_payer ?? doc.total_ttc) > 0.009 &&
         etatEcheance(doc.date_echeance ?? doc.date_document)?.depassee === true;
     const confirmerPaiements = doc.type === 'facture' && can('ventes', 'write');
+    // La colonne « Compte » n'apparaît qu'une fois un règlement passé sur un
+    // compte CHOISI : avec une seule banque et une seule caisse, rien ne change.
+    const avecCompte = doc.paiements?.some((p) => p.compte_tresorerie) ?? false;
 
     const btn = 'rounded-md px-3 py-1.5 text-sm font-medium transition';
     const btnPrimary = `${btn} bg-emerald-600 text-white hover:bg-emerald-700`;
@@ -395,6 +418,7 @@ export default function VenteDetail() {
                                         <th className="pb-2 text-start">Date</th>
                                         <th className="pb-2 text-start">Mode</th>
                                         <th className="pb-2 text-start">Référence</th>
+                                        {avecCompte && <th className="pb-2 text-start">Compte</th>}
                                         <th className="pb-2 text-end">Montant</th>
                                         {confirmerPaiements && (
                                             <th className="relative pb-2">
@@ -409,6 +433,11 @@ export default function VenteDetail() {
                                             <td className="whitespace-nowrap py-2 pe-3 text-slate-600">{paiement.date_paiement}</td>
                                             <td className="py-2 pe-3 text-slate-600">{MODES_PAIEMENT[paiement.mode] ?? paiement.mode}</td>
                                             <td className="py-2 pe-3 text-slate-500">{paiement.reference ?? '—'}</td>
+                                            {avecCompte && (
+                                                <td className="py-2 pe-3 text-slate-600">
+                                                    <LibelleCompteReglement compte={paiement.compte_tresorerie} />
+                                                </td>
+                                            )}
                                             <td className="whitespace-nowrap py-2 text-end tabular-nums font-medium text-slate-900">
                                                 {formatMAD(paiement.montant)}
                                             </td>
@@ -448,8 +477,11 @@ export default function VenteDetail() {
                                 />
                             </div>
                             <div>
-                                <label className="mb-1 block text-xs font-medium text-slate-600">Mode</label>
+                                <label htmlFor="vente-paiement-mode" className="mb-1 block text-xs font-medium text-slate-600">
+                                    Mode
+                                </label>
                                 <select
+                                    id="vente-paiement-mode"
                                     value={mode}
                                     onChange={(e) => setMode(e.target.value)}
                                     className="rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
@@ -470,6 +502,7 @@ export default function VenteDetail() {
                                     className="w-44 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                                 />
                             </div>
+                            <ChampCompteReglement etat={compteReglement} id="vente-paiement-compte" />
                             <button type="submit" disabled={action.isPending} className={btnPrimary}>
                                 {doc.type === 'avoir' ? 'Rembourser' : 'Encaisser'}
                             </button>

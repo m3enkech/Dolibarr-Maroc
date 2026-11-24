@@ -8,6 +8,7 @@ use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Compta\Services\ComptaService;
 use App\Modules\Compta\Services\EtatsSyntheseService;
 use App\Modules\Stock\Models\Stock;
+use App\Modules\Tresorerie\Services\PositionTresorerieService;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Models\DocumentVenteLigne;
 use App\Modules\Ventes\Models\Paiement;
@@ -29,6 +30,7 @@ class DashboardService
     public function __construct(
         private readonly EtatsSyntheseService $etats,
         private readonly ComptaService $compta,
+        private readonly PositionTresorerieService $tresorerie,
     ) {}
 
     public function pour(User $user): array
@@ -64,7 +66,11 @@ class DashboardService
             $kpis['encaissements_mois'] = $this->kpi($encMois, $encPrec);
 
             $synthese = $this->etats->calculer($finMois->format('Y-m-d'));
-            $kpis['tresorerie'] = $this->kpi((float) $synthese['bilan']['tresorerie_actif'], null);
+            // Le chiffre de l'écran Trésorerie, sur lequel la carte ouvre : banques
+            // et caisses AUJOURD'HUI, découverts compris, transit des chèques (5111)
+            // à part. L'actif de trésorerie du bilan de fin de mois en différait
+            // (soldes positifs seulement, 5111 compris, écritures datées d'après).
+            $kpis['tresorerie'] = $this->kpi((float) $this->tresorerie->position($now->toDateString())['totaux']['general'], null);
             $kpis['resultat'] = $this->kpi((float) $synthese['cpc']['resultat_net'], null);
 
             $creances = $this->compta->balanceAgee('clients');

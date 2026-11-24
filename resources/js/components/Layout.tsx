@@ -106,6 +106,9 @@ const GROUPS: MenuGroup[] = [
                     { to: '/compta?section=plan', label: 'Plan comptable', domain: 'compta' },
                 ],
             },
+            // Banques et caisses : une lecture du grand livre, sous le domaine
+            // compta (pas de domaine propre), comme le serveur.
+            { to: '/tresorerie', label: 'Trésorerie', icon: '🏦', domain: 'compta' },
             { to: '/effets', label: 'Effets (LCN)', icon: '📜', domain: 'effets', feature: 'effets' },
         ],
     },

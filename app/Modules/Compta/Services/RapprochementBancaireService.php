@@ -6,6 +6,9 @@ use App\Modules\Compta\Models\BankStatement;
 use App\Modules\Compta\Models\BankStatementLine;
 use App\Modules\Compta\Models\Compte;
 use App\Modules\Compta\Models\EcritureLigne;
+use App\Modules\Compta\Models\Exercice;
+use App\Modules\Tresorerie\Models\CompteTresorerie;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -24,16 +27,27 @@ class RapprochementBancaireService
 {
     private const EPSILON = 0.005;
 
-    /** Comptes de trésorerie rapprochables (banques/chèques, classe 51) ayant des mouvements. */
+    /**
+     * Comptes de trésorerie rapprochables (banques/chèques, classe 51) ayant
+     * des mouvements — plus les banques actives du module Trésorerie, même
+     * neuves : on doit pouvoir importer le premier relevé d'un sous-compte
+     * (514101…) avant sa première écriture. Les sous-comptes mouvementés
+     * passent déjà par le préfixe 51.
+     */
     public function comptesRapprochables(): array
     {
+        $banques = CompteTresorerie::where('type', CompteTresorerie::TYPE_BANQUE)
+            ->where('actif', true)
+            ->pluck('compte_id');
+
         return Compte::query()
             // Seul `like` volontairement conservé de toute l'application : ce
             // n'est pas une recherche d'utilisateur mais un préfixe de compte
             // CGNC, uniquement composé de chiffres. La casse n'y a aucun sens,
             // et le convertir en `whereLike` n'apporterait rien.
-            ->where('code', 'like', '51%')
-            ->whereHas('lignesViaEcriture')
+            ->where(fn ($q) => $q
+                ->where(fn ($mouvementes) => $mouvementes->where('code', 'like', '51%')->whereHas('lignesViaEcriture'))
+                ->orWhereIn('id', $banques))
             ->orderBy('code')
             ->get()
             ->map(fn (Compte $c) => ['id' => $c->id, 'code' => $c->code, 'label' => $c->label])
@@ -197,10 +211,26 @@ class RapprochementBancaireService
 
     /* ------------------------------------------------------------------ */
 
+    /**
+     * Les lignes du compte qui comptent pour le rapprochement : toute leur
+     * histoire, SAUF les à-nouveaux de clôture. Ceux-ci recopient au 01/01 un
+     * solde déjà porté par l'historique : comptés, ils doublaient le solde
+     * comptable, et l'à-nouveau, proposé comme écriture non pointée, pouvait
+     * être pointé sur un versement du relevé absent du grand livre — l'écart
+     * tombait à zéro, le manque passait inaperçu. Écartés partout ENSEMBLE
+     * (solde, non pointées, pointage manuel) : n'en écarter qu'un ferait
+     * apparaître un faux écart.
+     */
+    private function lignesDuCompte(int $compteId): Builder
+    {
+        return EcritureLigne::where('compte_id', $compteId)
+            ->whereNotIn('ecriture_id', Exercice::ecrituresANouveauDeCloture() ?: [0]);
+    }
+
     /** Solde comptable du compte (Σ débit − crédit) jusqu'à une date incluse. */
     private function soldeComptable(int $compteId, ?string $dateFin): float
     {
-        $q = EcritureLigne::where('compte_id', $compteId)->whereHas('ecriture', function ($sub) use ($dateFin) {
+        $q = $this->lignesDuCompte($compteId)->whereHas('ecriture', function ($sub) use ($dateFin) {
             if ($dateFin !== null) {
                 $sub->whereDate('date_ecriture', '<=', $dateFin);
             }
@@ -214,7 +244,7 @@ class RapprochementBancaireService
     {
         $pointees = BankStatementLine::whereNotNull('ecriture_ligne_id')->pluck('ecriture_ligne_id')->all();
 
-        return EcritureLigne::where('compte_id', $compteId)
+        return $this->lignesDuCompte($compteId)
             ->whereNotIn('id', $pointees ?: [0])
             ->whereHas('ecriture')
             ->with('ecriture:id,date_ecriture,libelle')
@@ -231,8 +261,8 @@ class RapprochementBancaireService
 
     private function ligneEcritureDuCompte(int $compteId, int $ecritureLigneId): EcritureLigne
     {
-        $ligne = EcritureLigne::where('id', $ecritureLigneId)
-            ->where('compte_id', $compteId)
+        $ligne = $this->lignesDuCompte($compteId)
+            ->where('id', $ecritureLigneId)
             ->whereHas('ecriture')
             ->first();
 

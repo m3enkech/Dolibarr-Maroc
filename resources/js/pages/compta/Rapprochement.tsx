@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 
@@ -78,12 +79,16 @@ const Montant = ({ value }: { value: string }) => {
 
 export default function Rapprochement() {
     const queryClient = useQueryClient();
-    const [selectedId, setSelectedId] = useState<number | null>(null);
+    // Ouvert depuis l'écran de trésorerie : `releve` ouvre ce relevé (ses
+    // écritures restant à pointer), `compte` présélectionne le compte de
+    // l'import quand ce compte n'a encore aucun relevé.
+    const [lien] = useSearchParams();
+    const [selectedId, setSelectedId] = useState<number | null>(() => Number(lien.get('releve')) || null);
     const [error, setError] = useState<string | null>(null);
     const [info, setInfo] = useState<string | null>(null);
 
     // Formulaire d'import
-    const [compteId, setCompteId] = useState('');
+    const [compteId, setCompteId] = useState(() => lien.get('compte') ?? '');
     const [soldeFinal, setSoldeFinal] = useState('');
     const [dateFin, setDateFin] = useState('');
     const [libelle, setLibelle] = useState('');
