@@ -215,6 +215,8 @@ export default function SoldeOuverture({
                         </label>
                         <input
                             id={idMontant}
+                            // Le champ à remplir : la Surcouche y pose le focus à l'ouverture.
+                            data-autofocus
                             type="number"
                             inputMode="decimal"
                             required

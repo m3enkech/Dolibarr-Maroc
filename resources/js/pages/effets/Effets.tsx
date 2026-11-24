@@ -216,6 +216,7 @@ export default function Effets() {
                         <ChampCompteReglement
                             etat={compteReglement}
                             id="effet-regler-compte"
+                            focusALOuverture
                             libelle={isRecevoir ? 'Banque créditée' : 'Banque débitée'}
                         />
                         {error && (

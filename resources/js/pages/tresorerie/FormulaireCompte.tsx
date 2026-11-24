@@ -324,6 +324,8 @@ export default function FormulaireCompte({
                         <input
                             id={`${id}-libelle`}
                             name="libelle"
+                            // Premier champ à saisir : la Surcouche y pose le focus à l'ouverture.
+                            data-autofocus
                             required
                             maxLength={100}
                             value={libelle}

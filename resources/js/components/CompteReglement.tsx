@@ -99,10 +99,13 @@ export function ChampCompteReglement({
     etat,
     id,
     libelle = 'Compte',
+    focusALOuverture = false,
 }: {
     etat: EtatCompteReglement;
     id: string;
     libelle?: string;
+    /** Dans une Surcouche dont c'est le champ principal : le focus y va à l'ouverture. */
+    focusALOuverture?: boolean;
 }) {
     if (etat.chequeRecu) {
         return (
@@ -121,10 +124,13 @@ export function ChampCompteReglement({
             </label>
             <select
                 id={id}
+                data-autofocus={focusALOuverture || undefined}
                 value={etat.valeur ?? ''}
                 // '' : l'option du transit, c'est-à-dire aucun choix.
                 onChange={(e) => etat.choisir(e.target.value === '' ? null : Number(e.target.value))}
-                className="max-w-56 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                // Assez large pour « Banque principale (par défaut) » : à 14 rem,
+                // la mention du défaut était coupée.
+                className="max-w-72 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
             >
                 {etat.transit && <option value="">Chèques en transit (5111) — par défaut</option>}
                 {etat.compatibles.map((c) => (
