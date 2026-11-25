@@ -157,6 +157,10 @@ export interface Paiement {
     /** null : le compte par défaut du mode au moment du règlement. */
     compte_tresorerie_id?: number | null;
     compte_tresorerie?: CompteTresorerieResume | null;
+    /** Chèque reçu (vente) : le bordereau de remise qui l'a porté en banque, null tant qu'il attend en 5111. */
+    remise_id?: number | null;
+    /** Chèque reçu constaté déjà remis par une écriture manuelle (avant les bordereaux). */
+    remis_hors_bordereau?: boolean;
 }
 
 export interface DocumentVente {
@@ -1136,7 +1140,14 @@ export interface MouvementTresorerie {
     numero: string | null;
     libelle: string | null;
     reference: string | null;
-    piece: { type: 'vente' | 'achat' | 'effet'; id: number; code: string; nature: string } | null;
+    /**
+     * Pièce à ouvrir. Une opération de trésorerie (`nature` = son type) est
+     * désignée par son écriture d'origine COMME par sa contre-passation.
+     */
+    piece:
+        | { type: 'vente' | 'achat' | 'effet'; id: number; code: string; nature: string }
+        | { type: 'operation'; id: number; code: string; nature: TypeOperation; annulee: boolean }
+        | null;
     tiers: { id: number; name: string } | null;
     debit: string;
     credit: string;
@@ -1165,8 +1176,161 @@ export interface ChoixComptesReglement {
     data: (CompteTresorerieResume & { est_defaut: boolean })[];
     /** Types admis par mode et par sens ; [] = aucun compte (chèque reçu → 5111). */
     regles: Record<string, Record<SensReglement, TypeTresorerie[]>>;
-    /** Où va un règlement sans compte choisi, par mode : la fiche par défaut d'un type, ou le transit des chèques (5111). */
+    /**
+     * Où va un règlement sans compte choisi, par mode, pour le SENS demandé :
+     * la fiche par défaut d'un type, ou le transit des chèques (5111) — pour
+     * un chèque REÇU seulement ; un chèque émis part sur la banque par défaut.
+     */
     sans_choix: Record<string, TypeTresorerie | 'cheques'>;
+    /** Les deux sens d'un coup, pour un écran qui les mêle. */
+    sans_choix_par_sens?: Record<SensReglement, Record<string, TypeTresorerie | 'cheques'>>;
 }
 
 export type SensReglement = 'encaissement' | 'decaissement';
+
+/* Opérations de trésorerie (lot 2) ---------------------------------- */
+
+export type TypeOperation = 'depense' | 'recette' | 'virement' | 'remise' | 'ouverture';
+
+/** banque→banque, banque→caisse, caisse→banque, caisse→caisse. */
+export type NatureVirement = 'virement' | 'retrait' | 'versement' | 'transfert';
+
+export interface EcritureResume {
+    id: number;
+    numero: string | null;
+    journal: string;
+    date: string | null;
+}
+
+/** Une opération telle que la liste la rend. Montants en chaînes « 1234.56 ». */
+export interface OperationTresorerie {
+    id: number;
+    /** « DEP-2026-00001 », « REC-… », « VIR-… », « REM-… », « OUV-… ». */
+    code: string;
+    type: TypeOperation;
+    statut: 'valide' | 'annulee';
+    date: string;
+    libelle: string | null;
+    reference: string | null;
+    mode: string | null;
+    /** Clé de la catégorie rapide, s'il y en a une. */
+    categorie: string | null;
+    /** TTC d'une dépense ou d'une recette, total d'une remise. */
+    montant: string;
+    taux_tva: number | null;
+    montant_ht: string | null;
+    montant_tva: string | null;
+    /**
+     * Le compte (dépense, recette, ouverture), la SOURCE (virement), la banque
+     * (remise). null pour une recette reçue par CHÈQUE : elle attend en 5111
+     * jusqu'à son bordereau de remise.
+     */
+    compte_tresorerie: CompteTresorerieResume | null;
+    compte_tresorerie_destination: CompteTresorerieResume | null;
+    nature_virement: NatureVirement | null;
+    /** Pour une ouverture : le compte d'attente 4497 ou 3497. */
+    compte_contrepartie: { id: number; code: string; label: string; classe: number } | null;
+    tiers: { id: number; code: string; name: string } | null;
+    /** Ouverture : débiteur (de l'argent dessus) ou créditeur (découvert). */
+    sens: 'debiteur' | 'crediteur' | null;
+    /** Remise : chèques portés à la saisie, annulée ou non. */
+    nombre_cheques: number | null;
+    /** Remise : part du solde historique de 5111, hors règlements. */
+    montant_hors_pieces: string | null;
+    /** Recette reçue par chèque : le bordereau qui l'a remise en banque. */
+    remise: { id: number; code: string } | null;
+    /** Recette reçue par chèque : sortie de 5111 par une écriture manuelle. */
+    remis_hors_bordereau: boolean;
+    ecriture: EcritureResume | null;
+    annulation: {
+        date: string | null;
+        motif: string | null;
+        ecriture: EcritureResume | null;
+        par: { id: number; name: string } | null;
+    } | null;
+    cree_par: { id: number; name: string } | null;
+    created_at: string | null;
+}
+
+/**
+ * Chèque reçu, en attente de remise ou porté par un bordereau : le règlement
+ * d'une facture client (`paiement_id`) ou une recette hors facture reçue par
+ * chèque (`recette_id`) — l'un des deux, jamais les deux.
+ */
+export interface ChequeRecu {
+    paiement_id: number | null;
+    recette_id: number | null;
+    date: string;
+    montant: string;
+    /** Le numéro du chèque, saisi en référence. */
+    reference: string | null;
+    /** Le bordereau qui le porte AUJOURD'HUI ; null s'il attend en 5111. */
+    remise_id: number | null;
+    /** Constaté déjà remis par une écriture manuelle. */
+    remis_hors_bordereau: boolean;
+    tiers: { id: number; code: string; name: string } | null;
+    piece: { type: 'vente'; id: number; code: string } | { type: 'operation'; id: number; code: string; libelle: string | null } | null;
+}
+
+export interface LigneEcritureOperation {
+    id: number;
+    compte: { id: number | null; code: string | null; label: string | null };
+    libelle: string | null;
+    tiers: { id: number; name: string } | null;
+    debit: string;
+    credit: string;
+}
+
+/** Le détail : l'opération, ses écritures, les chèques d'une remise, ce qui empêche de l'annuler. */
+export interface OperationTresorerieDetail extends OperationTresorerie {
+    annulable: boolean;
+    raison_non_annulable: string | null;
+    ecritures: (EcritureResume & {
+        role: 'origine' | 'annulation';
+        libelle: string | null;
+        lignes: LigneEcritureOperation[];
+    })[];
+    cheques: ChequeRecu[];
+}
+
+export interface ListeOperationsTresorerie {
+    data: OperationTresorerie[];
+    meta: { current_page: number; last_page: number; per_page: number; total: number; from: number | null; to: number | null };
+    /** Sur tout le filtre, opérations annulées exclues. */
+    totaux: Record<TypeOperation, string>;
+}
+
+/** Catégorie rapide d'une dépense ou d'une recette. Le taux n'est qu'une suggestion. */
+export interface CategorieOperation {
+    cle: string;
+    label: string;
+    type: 'depense' | 'recette';
+    taux_tva: number | null;
+    compte: { id: number; code: string; label: string } | null;
+}
+
+/** GET /tresorerie/remises/cheques */
+export interface ChequesARemettre {
+    au: string | null;
+    data: ChequeRecu[];
+    totaux: {
+        nombre: number;
+        cheques: string;
+        /** Chèques reçus encore en 5111, toutes origines. */
+        transit_recus: string;
+        /** transit_recus − chèques listés : remettable en `montant_hors_pieces`. */
+        historique_non_rattache: string;
+        /** Chèques listés que 5111 ne couvre plus (sans doute déjà remis par une OD). */
+        cheques_non_couverts: string;
+    };
+}
+
+/** GET /tresorerie/comptes/{id}/ouverture */
+export interface ContexteOuvertureTresorerie {
+    ouverture: OperationTresorerieDetail | null;
+    premier_mouvement: string | null;
+    date_proposee: string;
+    date_max: string;
+    /** Non null : une reprise de balance a déjà ouvert ce compte, la saisie sera refusée. */
+    reprise_de_balance: { numero: string; date: string } | null;
+}

@@ -11,6 +11,8 @@ interface LignePreview {
     existe: boolean;
     /** Le code porte déjà une banque ou une caisse du module Trésorerie. */
     tresorerie: { type: 'banque' | 'caisse'; libelle: string } | null;
+    /** Pièce OUV-… si ce compte a déjà son solde d'ouverture de trésorerie : l'import sera refusé. */
+    ouverture_tresorerie: string | null;
 }
 
 interface Preview {
@@ -160,6 +162,13 @@ export default function Ouverture() {
                                             >
                                                 Ira sur la {l.tresorerie.type} « {l.tresorerie.libelle} » de la trésorerie
                                                 {!memeNom(l.libelle, l.tresorerie.libelle) && " : vérifiez que c'est bien elle."}
+                                            </span>
+                                        )}
+                                        {/* Déjà ouverte en trésorerie : l'à-nouveau la compterait deux fois. */}
+                                        {l.ouverture_tresorerie && (parseFloat(l.debit) > 0 || parseFloat(l.credit) > 0) && (
+                                            <span className="mt-0.5 block text-xs font-medium text-red-700">
+                                                Ce compte a déjà son solde d'ouverture de trésorerie ({l.ouverture_tresorerie}) : l'import sera refusé tant
+                                                qu'il n'est pas annulé.
                                             </span>
                                         )}
                                     </td>

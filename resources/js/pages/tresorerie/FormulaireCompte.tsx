@@ -43,10 +43,16 @@ function erreurSwift(saisie: string): string | null {
 export default function FormulaireCompte({
     compte,
     onFermer,
+    onOuverture,
 }: {
     /** Absent : création. */
     compte: CompteTresorerie | null;
     onFermer: () => void;
+    /**
+     * Passer au solde d'ouverture du compte : proposé d'office juste après
+     * une création (`nouveau`), et depuis la fiche d'un compte existant.
+     */
+    onOuverture?: (compte: CompteTresorerie, nouveau: boolean) => void;
 }) {
     const queryClient = useQueryClient();
     const id = useId();
@@ -61,6 +67,11 @@ export default function FormulaireCompte({
     const [swift, setSwift] = useState(compte?.swift ?? '');
     const [estDefaut, setEstDefaut] = useState(compte?.est_defaut ?? false);
     const [actif, setActif] = useState(compte?.actif ?? true);
+    // La fiche telle qu'ouverte : « Solde d'ouverture » quitte ce panneau, il
+    // ne doit pas emporter sans rien dire des changements non enregistrés.
+    const [depart] = useState(() => JSON.stringify([type, libelle, etablissement, rib, swift, estDefaut, actif]));
+    const modifiee = JSON.stringify([type, libelle, etablissement, rib, swift, estDefaut, actif]) !== depart;
+    const [ouvertureRetenue, setOuvertureRetenue] = useState(false);
     const [erreurs, setErreurs] = useState<Partial<Record<Champ, string>>>({});
     const [erreurGenerale, setErreurGenerale] = useState<string | null>(null);
     const [confirmerSuppression, setConfirmerSuppression] = useState(false);
@@ -189,11 +200,15 @@ export default function FormulaireCompte({
     const enregistrer = useMutation({
         mutationFn: (donnees: Record<string, unknown>) =>
             creation
-                ? api.post('/tresorerie/comptes', donnees, EN_FRANCAIS)
-                : api.put(`/tresorerie/comptes/${compte.id}`, donnees, EN_FRANCAIS),
-        onSuccess: () => {
+                ? api.post<{ data: CompteTresorerie }>('/tresorerie/comptes', donnees, EN_FRANCAIS)
+                : api.put<{ data: CompteTresorerie }>(`/tresorerie/comptes/${compte.id}`, donnees, EN_FRANCAIS),
+        onSuccess: (reponse) => {
             invaliderTresorerie(queryClient);
-            onFermer();
+            // Une banque ou une caisse qui vient d'être créée portait souvent
+            // déjà de l'argent : son solde d'ouverture est proposé dans la
+            // foulée (« Plus tard » referme sans rien écrire).
+            if (creation && onOuverture) onOuverture(reponse.data.data, true);
+            else onFermer();
         },
         onError: (err) => refus(err, "L'enregistrement a échoué."),
     });
@@ -481,6 +496,34 @@ export default function FormulaireCompte({
                                     : "Désactivé, il n'est plus proposé aux règlements ; son historique reste consultable."}
                             </p>
                             {message('actif')}
+                        </div>
+                    )}
+
+                    {/* Le solde d'ouverture a son propre panneau (il écrit au
+                        grand livre, la fiche non) : on y passe d'ici. Une fiche
+                        désactivée n'en reçoit pas. */}
+                    {!creation && onOuverture && compte.actif && (
+                        <div className="rounded-lg border border-slate-200 px-3 py-2">
+                            <p className="text-sm font-medium text-slate-700">Solde d'ouverture</p>
+                            <p id={`${id}-ouverture-aide`} className="mt-0.5 text-xs text-slate-500">
+                                Ce que le compte portait le jour où vous avez commencé à le suivre ici.
+                            </p>
+                            <button
+                                type="button"
+                                // Des changements en cours : on ne quitte pas, on dit
+                                // pourquoi (un bouton grisé ne le dirait pas).
+                                onClick={() => (modifiee ? setOuvertureRetenue(true) : onOuverture(compte, false))}
+                                aria-describedby={`${id}-ouverture-aide${ouvertureRetenue && modifiee ? ` ${id}-ouverture-retenue` : ''}`}
+                                className="mt-2 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-700 transition hover:bg-slate-50"
+                            >
+                                Saisir ou modifier le solde d'ouverture
+                            </button>
+                            {/* Toujours présente : le message qui y arrive est annoncé. */}
+                            <p id={`${id}-ouverture-retenue`} role="status" className="mt-1 text-xs text-amber-800 empty:mt-0">
+                                {ouvertureRetenue && modifiee
+                                    ? "La fiche a des modifications non enregistrées : enregistrez-les d'abord (ou fermez sans enregistrer), puis revenez au solde d'ouverture."
+                                    : ''}
+                            </p>
                         </div>
                     )}
 

@@ -431,7 +431,32 @@ export default function VenteDetail() {
                                     {doc.paiements?.map((paiement) => (
                                         <tr key={paiement.id}>
                                             <td className="whitespace-nowrap py-2 pe-3 text-slate-600">{paiement.date_paiement}</td>
-                                            <td className="py-2 pe-3 text-slate-600">{MODES_PAIEMENT[paiement.mode] ?? paiement.mode}</td>
+                                            <td className="py-2 pe-3 text-slate-600">
+                                                {MODES_PAIEMENT[paiement.mode] ?? paiement.mode}
+                                                {/* Chèque reçu sans banque choisie : il attend en 5111
+                                                    jusqu'à son bordereau de remise (trésorerie). Sans
+                                                    bordereau, on ne l'affirme pas « à remettre » : avant
+                                                    les bordereaux, une remise passait par une écriture
+                                                    manuelle que rien ne relie au règlement — le comptable
+                                                    la constate depuis la remise de chèques. */}
+                                                {doc.type === 'facture' && paiement.mode === 'cheque' && !paiement.compte_tresorerie && (
+                                                    <span className="block text-xs">
+                                                        {paiement.remise_id ? (
+                                                            can('compta') ? (
+                                                                <Link to={`/tresorerie?operation=${paiement.remise_id}`} className="text-emerald-700 hover:underline">
+                                                                    remis en banque
+                                                                </Link>
+                                                            ) : (
+                                                                <span className="text-emerald-700">remis en banque</span>
+                                                            )
+                                                        ) : paiement.remis_hors_bordereau ? (
+                                                            <span className="text-emerald-700">remis en banque (hors bordereau)</span>
+                                                        ) : (
+                                                            <span className="text-slate-500">pas encore sur un bordereau de remise</span>
+                                                        )}
+                                                    </span>
+                                                )}
+                                            </td>
                                             <td className="py-2 pe-3 text-slate-500">{paiement.reference ?? '—'}</td>
                                             {avecCompte && (
                                                 <td className="py-2 pe-3 text-slate-600">

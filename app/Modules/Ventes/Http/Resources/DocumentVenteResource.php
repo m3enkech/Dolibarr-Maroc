@@ -35,7 +35,7 @@ class DocumentVenteResource extends JsonResource
             // État de livraison DÉRIVÉ des lignes : on n'ajoute pas de statut,
             // que d'autres écrans filtrent en dur.
             'livraison' => $this->when(
-                $this->type === \App\Modules\Ventes\Models\DocumentVente::TYPE_COMMANDE,
+                $this->type === DocumentVente::TYPE_COMMANDE,
                 fn () => $this->etatLivraison(),
             ),
             'lignes' => $this->whenLoaded('lignes', fn () => $this->lignes->map(fn ($ligne) => [
@@ -74,6 +74,12 @@ class DocumentVenteResource extends JsonResource
                     'compte_tresorerie' => $paiement->relationLoaded('compteTresorerie') && $paiement->compteTresorerie
                         ? ['id' => $paiement->compteTresorerie->id, 'libelle' => $paiement->compteTresorerie->libelle, 'type' => $paiement->compteTresorerie->type]
                         : null,
+                    // Chèque reçu : le bordereau qui l'a remis en banque, null
+                    // tant qu'il attend en 5111 (module Trésorerie).
+                    'remise_id' => $paiement->remise_id === null ? null : (int) $paiement->remise_id,
+                    // Ou constaté déjà remis par une écriture manuelle (avant
+                    // les bordereaux) : il n'est plus « à remettre ».
+                    'remis_hors_bordereau' => $paiement->remis_hors_bordereau_at !== null,
                 ]),
             ),
             'montant_paye' => $this->when(

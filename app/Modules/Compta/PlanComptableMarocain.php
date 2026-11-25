@@ -121,6 +121,9 @@ class PlanComptableMarocain
 
         // Classe 6 — Charges
         ['6111', 'Achats de marchandises revendues en l\'état'],
+        // Eau, électricité, carburant, fournitures : catégories rapides des
+        // dépenses de trésorerie (CategoriesOperations).
+        ['6125', 'Achats non stockés de matières et fournitures'],
         ['6126', 'Achats de travaux, études et prestations de services'],
         ['6131', 'Locations et charges locatives'],
         ['6134', 'Primes d\'assurances'],
@@ -145,6 +148,7 @@ class PlanComptableMarocain
         ['7124', 'Ventes de services'],
         ['7119', 'Rabais, remises et ristournes accordés'],
         ['7181', 'Produits d\'exploitation divers'],
+        ['7381', 'Intérêts et produits assimilés'],
         ['7513', 'Produits de cession des immobilisations'],
     ];
 }

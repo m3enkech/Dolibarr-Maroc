@@ -235,7 +235,8 @@ class AchatService
         }
 
         // Banque ou caisse d'où part l'argent, validée sous le droit des achats.
-        // Sans choix, le compte par défaut du mode, comme avant.
+        // Sans choix, le compte par défaut du mode : un chèque émis part sur la
+        // banque par défaut, plus sur 5111 (ComptaService::cleDuMode).
         $compteTresorerie = $this->compteDeReglement->resoudre(
             $data['compte_tresorerie_id'] ?? null,
             $data['mode'],

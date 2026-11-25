@@ -4,11 +4,47 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
-import { dateFr, EN_FRANCAIS, signe, TYPES_TRESORERIE } from '@/pages/tresorerie/commun';
+import { dateFr, EN_FRANCAIS, signe, TYPES_OPERATION, TYPES_TRESORERIE } from '@/pages/tresorerie/commun';
+import DetailOperation from '@/pages/tresorerie/DetailOperation';
 import FormulaireCompte from '@/pages/tresorerie/FormulaireCompte';
+import FormulaireOperation from '@/pages/tresorerie/FormulaireOperation';
+import FormulaireOuverture from '@/pages/tresorerie/FormulaireOuverture';
+import FormulaireRemise from '@/pages/tresorerie/FormulaireRemise';
+import FormulaireVirement from '@/pages/tresorerie/FormulaireVirement';
 import GraphiqueSolde from '@/pages/tresorerie/GraphiqueSolde';
+import JournalOperations, { type FiltresOperations } from '@/pages/tresorerie/JournalOperations';
 import MouvementsCompte from '@/pages/tresorerie/MouvementsCompte';
-import type { CompteTresorerie, LignePosition, PositionTresorerie, SerieTresorerie } from '@/types';
+import type {
+    CompteTresorerie,
+    LignePosition,
+    OperationTresorerieDetail,
+    PositionTresorerie,
+    SerieTresorerie,
+    TypeOperation,
+} from '@/types';
+
+/** « Dépense … enregistrée », « Virement … enregistré » : l'accord du message. */
+const ENREGISTRE: Record<TypeOperation, string> = {
+    depense: 'enregistrée',
+    recette: 'enregistrée',
+    virement: 'enregistré',
+    remise: 'enregistrée',
+    ouverture: 'enregistré',
+};
+
+/**
+ * Les filtres du journal des opérations et leur paramètre d'URL, préfixé :
+ * `du`, `au` et `page` sont déjà ceux des mouvements du compte choisi.
+ */
+const PARAMS_JOURNAL: Record<keyof FiltresOperations, string> = {
+    compte: 'op_compte',
+    type: 'op_type',
+    statut: 'op_statut',
+    du: 'op_du',
+    au: 'op_au',
+    q: 'op_q',
+    page: 'op_page',
+};
 
 /**
  * Trésorerie : la position de chaque banque et caisse, son évolution, ses
@@ -28,18 +64,41 @@ import type { CompteTresorerie, LignePosition, PositionTresorerie, SerieTresorer
  * fiche (RIB, SWIFT, de quoi la modifier) viennent de deux routes : la carte
  * les réunit par l'identifiant de la fiche. Une fiche désactivée à solde nul
  * n'est plus dans la position ; elle reste listée à part, pour la réactiver.
+ *
+ * LES OPÉRATIONS (dépense, recette, virement, remise de chèques) se saisissent
+ * d'ici, chacune dans son panneau, la carte choisie présélectionnée. Leur
+ * journal suit les cartes. Le détail d'une opération s'ouvre par l'URL
+ * (`?operation=12`) — depuis le journal, les mouvements d'un compte ou la
+ * facture d'un chèque remis — et c'est dans ce détail qu'on l'annule.
  */
 export default function TresoreriePage() {
     const { can } = useAuth();
     const gestion = can('compta', 'write');
     const [params, setParams] = useSearchParams();
     const [edition, setEdition] = useState<CompteTresorerie | 'nouveau' | null>(null);
+    const [saisie, setSaisie] = useState<'depense' | 'recette' | 'virement' | 'remise' | null>(null);
+    const [ouverture, setOuverture] = useState<{ compte: CompteTresorerie; nouveau: boolean } | null>(null);
+    // « Annuler » d'une ligne du journal : le détail s'ouvre sur la confirmation.
+    const [confirmerAnnulation, setConfirmerAnnulation] = useState<number | null>(null);
+    // Ce qui vient d'être enregistré, dit (role="status") une fois le panneau refermé.
+    const [avis, setAvis] = useState<{ texte: string; operationId: number } | null>(null);
 
     const compteId = Number(params.get('compte')) || null;
     const pas: 'jour' | 'mois' = params.get('pas') === 'mois' ? 'mois' : 'jour';
     const page = Math.max(1, Number(params.get('page')) || 1);
     const du = params.get('du') ?? '';
     const au = params.get('au') ?? '';
+    const operationId = Number(params.get('operation')) || null;
+    const statutJournal = params.get('op_statut');
+    const filtresJournal: FiltresOperations = {
+        compte: Number(params.get('op_compte')) || null,
+        type: params.get('op_type') ?? '',
+        statut: statutJournal === 'valide' || statutJournal === 'annulee' ? statutJournal : '',
+        du: params.get('op_du') ?? '',
+        au: params.get('op_au') ?? '',
+        q: params.get('op_q') ?? '',
+        page: Math.max(1, Number(params.get('op_page')) || 1),
+    };
 
     /** Le lien qui change quelques paramètres et garde les autres ; `null` retire. */
     const avec = (changes: Record<string, string | number | null>, base: URLSearchParams = params) => {
@@ -61,6 +120,30 @@ export default function TresoreriePage() {
         setParams(new URLSearchParams(avec(changes, new URLSearchParams(window.location.search)).slice(1)), {
             replace: true,
         });
+
+    /** Le lien qui ouvre le détail d'une opération, le reste de la page inchangé. */
+    const lienOperation = (id: number) => avec({ operation: id });
+    const fermerOperation = () => {
+        setConfirmerAnnulation(null);
+        remplacer({ operation: null });
+    };
+
+    /** Un filtre du journal changé : retour à sa page 1, sauf changement de page. */
+    const filtrerJournal = (changes: Partial<Record<keyof FiltresOperations, string | number | null>>) => {
+        const versUrl: Record<string, string | number | null> = 'page' in changes ? {} : { op_page: null };
+        for (const [cle, valeur] of Object.entries(changes)) versUrl[PARAMS_JOURNAL[cle as keyof FiltresOperations]] = valeur ?? null;
+        remplacer(versUrl);
+    };
+
+    /** Une opération enregistrée : le panneau se ferme, l'avis dit sa pièce et son écriture. */
+    const enregistree = (op: OperationTresorerieDetail) => {
+        setSaisie(null);
+        setOuverture(null);
+        setAvis({
+            texte: `${TYPES_OPERATION[op.type]} ${op.code} ${ENREGISTRE[op.type]}${op.ecriture?.numero ? ` — écriture ${op.ecriture.numero}` : ''}.`,
+            operationId: op.id,
+        });
+    };
 
     const position = useQuery({
         queryKey: ['tresorerie', 'position'],
@@ -126,13 +209,60 @@ export default function TresoreriePage() {
                     </p>
                 </div>
                 {gestion && (
-                    <button
-                        type="button"
-                        onClick={() => setEdition('nouveau')}
-                        className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700"
-                    >
-                        Ajouter un compte
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* Les opérations : la carte choisie y est présélectionnée. */}
+                        <div role="group" aria-label="Nouvelle opération" className="flex flex-wrap gap-2">
+                            {(
+                                [
+                                    ['depense', 'Dépense'],
+                                    ['recette', 'Recette'],
+                                    ['virement', 'Virement'],
+                                    ['remise', 'Remise de chèques'],
+                                ] as const
+                            ).map(([genre, texte]) => (
+                                <button
+                                    key={genre}
+                                    type="button"
+                                    onClick={() => {
+                                        setAvis(null);
+                                        setSaisie(genre);
+                                    }}
+                                    className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-emerald-700"
+                                >
+                                    {texte}
+                                </button>
+                            ))}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setEdition('nouveau')}
+                            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                        >
+                            Ajouter un compte
+                        </button>
+                    </div>
+                )}
+            </div>
+
+            {/* Toujours présente ET affichée : une région d'état n'annonce que ce
+                qui change en elle, pas ce qui apparaît avec elle. Vide, elle ne
+                prend aucune place (pas de marge à elle). */}
+            <div role="status" className="empty:mb-0">
+                {avis && (
+                    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
+                        <span className="min-w-0">{avis.texte}</span>
+                        <Link to={lienOperation(avis.operationId)} replace className="font-medium underline">
+                            Voir le détail
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => setAvis(null)}
+                            aria-label="Masquer ce message"
+                            className="ms-auto rounded px-1.5 text-lg leading-none text-emerald-700 hover:bg-emerald-100"
+                        >
+                            <span aria-hidden>×</span>
+                        </button>
+                    </p>
                 )}
             </div>
 
@@ -330,6 +460,7 @@ export default function TresoreriePage() {
                                 page={page}
                                 onPage={(p) => remplacer({ page: p === 1 ? null : p })}
                                 onPeriode={(d, a) => remplacer({ du: d, au: a, page: null })}
+                                lienOperation={lienOperation}
                             />
                         </section>
                     ) : (
@@ -337,22 +468,104 @@ export default function TresoreriePage() {
                             <p className="text-sm text-slate-500">Choisissez un compte pour voir ses mouvements.</p>
                         )
                     )}
+
+                    {/* Journal des opérations de trésorerie : dépenses, recettes, virements, remises. */}
+                    <section aria-labelledby="tresorerie-operations" className="min-w-0 rounded-xl bg-white shadow-sm">
+                        <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
+                            <h2 id="tresorerie-operations" tabIndex={-1} className="font-medium text-slate-900">
+                                Opérations de trésorerie
+                            </h2>
+                            <p className="text-xs text-slate-500">
+                                Dépenses et recettes hors facture, virements, remises de chèques, soldes d'ouverture.
+                            </p>
+                        </div>
+                        <JournalOperations
+                            filtres={filtresJournal}
+                            comptes={fiches.data ?? []}
+                            gestion={gestion}
+                            onFiltres={filtrerJournal}
+                            lienOperation={lienOperation}
+                            onAnnuler={(id) => {
+                                setConfirmerAnnulation(id);
+                                remplacer({ operation: id });
+                            }}
+                        />
+                    </section>
                 </>
             )}
 
             {edition !== null && (
-                <FormulaireCompte compte={edition === 'nouveau' ? null : edition} onFermer={() => setEdition(null)} />
+                <FormulaireCompte
+                    compte={edition === 'nouveau' ? null : edition}
+                    onFermer={() => setEdition(null)}
+                    onOuverture={(compte, nouveau) => {
+                        setEdition(null);
+                        setOuverture({ compte, nouveau });
+                    }}
+                />
+            )}
+
+            {ouverture && (
+                <FormulaireOuverture
+                    compte={ouverture.compte}
+                    nouveau={ouverture.nouveau}
+                    onFermer={() => setOuverture(null)}
+                    onEnregistree={enregistree}
+                />
+            )}
+
+            {(saisie === 'depense' || saisie === 'recette') && (
+                <FormulaireOperation
+                    key={saisie}
+                    type={saisie}
+                    compte={choisi ? { id: choisi.id, type: choisi.type } : null}
+                    onFermer={() => setSaisie(null)}
+                    onEnregistree={enregistree}
+                />
+            )}
+            {saisie === 'virement' && (
+                <FormulaireVirement
+                    compte={choisi ? { id: choisi.id, type: choisi.type } : null}
+                    onFermer={() => setSaisie(null)}
+                    onEnregistre={enregistree}
+                />
+            )}
+            {saisie === 'remise' && (
+                <FormulaireRemise
+                    compteId={choisi?.type === 'banque' ? choisi.id : null}
+                    onFermer={() => setSaisie(null)}
+                    onEnregistree={enregistree}
+                />
+            )}
+
+            {operationId !== null && (
+                <DetailOperation
+                    // Une autre opération (lien vers un autre bordereau) : un panneau neuf.
+                    key={operationId}
+                    id={operationId}
+                    confirmerDAbord={confirmerAnnulation === operationId}
+                    lienOperation={lienOperation}
+                    onFermer={fermerOperation}
+                    // Annulée depuis le journal, la ligne perd son bouton
+                    // « Annuler » (l'ouvreur) : le focus revient sur la pièce de
+                    // la ligne, ou sur le titre du journal si un filtre l'a ôtée.
+                    retourFocus={() =>
+                        document.querySelector<HTMLElement>(`[data-journal-operation="${operationId}"]`) ??
+                        document.getElementById('tresorerie-operations')
+                    }
+                />
             )}
         </div>
     );
 }
 
 /**
- * Le transit des chèques (5111), chaque part sous son vrai nom. Sans banque
- * choisie, un chèque ÉMIS y est crédité comme avant ce module : le solde net
- * mêle alors des chèques reçus à remettre et des chèques émis qu'aucune
- * banque n'a encore supportés — les appeler tous « reçus » mentait sur les
- * deux. Sans chèque émis, une seule ligne, comme avant.
+ * Le transit des chèques (5111), chaque part sous son vrai nom. Jusqu'au
+ * 24/11/2026, un chèque ÉMIS sans banque choisie y était crédité ; depuis, il
+ * part sur la banque, mais ces écritures-là restent : le solde net mêle alors
+ * des chèques reçus à remettre et des chèques émis qu'aucune banque n'a
+ * encore supportés — les appeler tous « reçus » mentait sur les deux. Sans
+ * chèque émis, une seule ligne, comme avant.
  */
 function TransitCheques({ code, solde, recus, emis }: { code: string; solde: string; recus: string; emis: string }) {
     const avecEmis = Math.abs(parseFloat(emis)) >= 0.005;

@@ -114,6 +114,8 @@ interface Props {
     title?: string;
     /** Nom accessible, quand aucun `<label htmlFor>` ne désigne le champ. */
     'aria-label'?: string;
+    'aria-invalid'?: boolean;
+    'aria-describedby'?: string;
 }
 
 /**

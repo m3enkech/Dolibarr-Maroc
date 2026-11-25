@@ -175,6 +175,10 @@ export interface PropsCombobox<T extends ElementConnu> {
     title?: string;
     /** Nom accessible, quand aucun `<label htmlFor>` ne désigne le champ. */
     'aria-label'?: string;
+    /** État d'erreur posé par le formulaire (refus du serveur) : « false » tant qu'il n'y en a pas. */
+    'aria-invalid'?: boolean;
+    /** Aide et message d'erreur du formulaire, à lire avec le champ. */
+    'aria-describedby'?: string;
 }
 
 /**
@@ -212,6 +216,8 @@ export default function ComboboxRecherche<T extends ElementConnu>({
     traduire = true,
     title,
     'aria-label': ariaLabel,
+    'aria-invalid': ariaInvalid,
+    'aria-describedby': ariaDescribedby,
 }: PropsCombobox<T>) {
     const t = useTraduction(traduire);
 
@@ -612,6 +618,8 @@ export default function ComboboxRecherche<T extends ElementConnu>({
                 aria-activedescendant={ouvert && actif >= 0 && actif < options.length ? idOption(actif) : undefined}
                 aria-required={required || undefined}
                 aria-label={ariaLabel}
+                aria-invalid={ariaInvalid}
+                aria-describedby={ariaDescribedby}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={disabled}

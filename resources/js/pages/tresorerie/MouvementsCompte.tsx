@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { formatMAD } from '@/lib/format';
-import { dateFr, EN_FRANCAIS } from '@/pages/tresorerie/commun';
+import { dateFr, EN_FRANCAIS, NATURES_OPERATION } from '@/pages/tresorerie/commun';
 import type { MouvementTresorerie, MouvementsTresorerie } from '@/types';
 
 const PAR_PAGE = 50;
@@ -27,6 +27,11 @@ const NATURES: Record<string, string> = {
  *
  * La période (du / au) et la page vivent dans l'URL, comme le compte choisi :
  * un lien copié rouvre le même relevé.
+ *
+ * Une opération de trésorerie (dépense, virement, remise…) ouvre son détail
+ * sur la page même — depuis son écriture d'origine comme depuis sa
+ * contre-passation, toutes deux marquées « annulée » une fois l'opération
+ * annulée.
  */
 export default function MouvementsCompte({
     compteId,
@@ -35,6 +40,7 @@ export default function MouvementsCompte({
     page,
     onPage,
     onPeriode,
+    lienOperation,
 }: {
     compteId: number;
     du: string;
@@ -42,6 +48,8 @@ export default function MouvementsCompte({
     page: number;
     onPage: (page: number) => void;
     onPeriode: (du: string, au: string) => void;
+    /** Le lien qui ouvre le détail d'une opération de trésorerie, sur cette page. */
+    lienOperation: (id: number) => string;
 }) {
     const { can } = useAuth();
     const { features } = useFeatures();
@@ -69,6 +77,22 @@ export default function MouvementsCompte({
     const lienPiece = (m: MouvementTresorerie) => {
         const piece = m.piece;
         if (!piece) return null;
+
+        if (piece.type === 'operation') {
+            return (
+                <Link to={lienOperation(piece.id)} replace className="text-emerald-700 hover:underline">
+                    <span className="font-mono text-xs">{piece.code}</span>
+                    <span className="text-xs text-slate-400"> · {NATURES_OPERATION[piece.nature]}</span>
+                    {piece.annulee && (
+                        <>
+                            {' '}
+                            <span className="ms-0.5 rounded bg-red-50 px-1 text-xs font-medium text-red-700">annulée</span>
+                        </>
+                    )}
+                </Link>
+            );
+        }
+
         const texte = (
             <>
                 <span className="font-mono text-xs">{piece.code}</span>

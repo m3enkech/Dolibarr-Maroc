@@ -31,6 +31,11 @@ const FERMETURE_AU_CLIC_NATIVE = typeof HTMLDialogElement !== 'undefined' && 'cl
  *
  * FOCUS À L'OUVERTURE : l'élément marqué `data-autofocus` (le premier champ
  * d'un formulaire), sinon le panneau lui-même, dont le titre est alors lu.
+ *
+ * FOCUS À LA FERMETURE : le navigateur le rend à l'ouvreur. Si l'ouvreur a
+ * disparu entre-temps (le bouton « Annuler » d'une ligne que le panneau vient
+ * d'annuler), il n'a nulle part où aller et tomberait sur <body> : on le
+ * pose alors sur `retourFocus()`, un repère stable que désigne le parent.
  * (`autoFocus` de React ne pose pas l'attribut natif et agit avant l'ouverture :
  * il est sans effet ici.)
  *
@@ -41,11 +46,14 @@ const FERMETURE_AU_CLIC_NATIVE = typeof HTMLDialogElement !== 'undefined' && 'cl
 export default function Surcouche({
     onFermer,
     etiquettePar,
+    retourFocus,
     children,
 }: {
     onFermer: () => void;
     /** Identifiant du titre du panneau, lu par les lecteurs d'écran. */
     etiquettePar: string;
+    /** Où rendre le focus si l'élément qui a ouvert le panneau n'est plus dans la page. */
+    retourFocus?: () => HTMLElement | null;
     children: ReactNode;
 }) {
     const dialogue = useRef<HTMLDialogElement>(null);
@@ -54,6 +62,8 @@ export default function Surcouche({
     // rendu du parent.
     const fermer = useRef(onFermer);
     fermer.current = onFermer;
+    const repli = useRef(retourFocus);
+    repli.current = retourFocus;
 
     // Effet de MISE EN PAGE : son nettoyage passe avant que React retire le
     // <dialog> du document. close() y rend le focus à l'ouvreur ; retiré
@@ -62,6 +72,8 @@ export default function Surcouche({
         const d = dialogue.current;
         if (!d) return;
         let demonte = false;
+        // Retenu AVANT showModal(), comme le fait le navigateur.
+        const ouvreur = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
 
         d.showModal();
         (d.querySelector<HTMLElement>('[data-autofocus]') ?? d).focus();
@@ -115,6 +127,8 @@ export default function Surcouche({
             d.removeEventListener('pointerdown', surPression);
             d.removeEventListener('pointerup', surRelachement);
             if (d.open) d.close();
+            // Panneau fermé, la page n'est plus inerte : le repli peut prendre le focus.
+            if (ouvreur && !ouvreur.isConnected) repli.current?.()?.focus();
         };
     }, []);
 

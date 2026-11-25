@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import type { ChequeRecu, NatureVirement, OperationTresorerie, TypeOperation, TypeTresorerie } from '@/types';
 
 /**
  * Écran resté en FRANÇAIS, comme la comptabilité dont il lit le grand livre :
@@ -65,3 +66,143 @@ export function graduationsCompactes(valeurs: number[]): string[] {
 
 /** Montant signé pour une variation : « +1 200,00 MAD », jamais « +-… ». */
 export const signe = (valeur: number): string => (valeur > 0.004 ? '+' : '');
+
+/* ------------------------------------------------------------------ */
+/* Opérations (dépenses, recettes, virements, remises, ouvertures)     */
+/* ------------------------------------------------------------------ */
+
+/** Le nom d'une opération, en tête de phrase. */
+export const TYPES_OPERATION: Record<TypeOperation, string> = {
+    depense: 'Dépense',
+    recette: 'Recette',
+    virement: 'Virement',
+    remise: 'Remise de chèques',
+    ouverture: "Solde d'ouverture",
+};
+
+/** Le même, en cours de phrase (« · dépense » à côté d'un numéro de pièce). */
+export const NATURES_OPERATION: Record<TypeOperation, string> = {
+    depense: 'dépense',
+    recette: 'recette',
+    virement: 'virement',
+    remise: 'remise de chèques',
+    ouverture: "solde d'ouverture",
+};
+
+/**
+ * Le libellé proposé pour un virement selon les deux comptes. « Virement
+ * interne » plutôt que « Virement » : entre deux banques de l'entreprise, le
+ * mot seul se lirait comme un virement reçu d'un client.
+ */
+export const NATURES_VIREMENT: Record<NatureVirement, string> = {
+    virement: 'Virement interne',
+    retrait: "Retrait d'espèces",
+    versement: "Versement d'espèces",
+    transfert: 'Transfert de fonds',
+};
+
+/** La règle du serveur (VirementsService::nature) : de la nature des deux comptes. */
+export function natureVirement(source: TypeTresorerie, destination: TypeTresorerie): NatureVirement {
+    if (source === 'banque' && destination === 'caisse') return 'retrait';
+    if (source === 'caisse' && destination === 'banque') return 'versement';
+    if (source === 'caisse' && destination === 'caisse') return 'transfert';
+
+    return 'virement';
+}
+
+/**
+ * Modes d'une dépense ou d'une recette : ceux des règlements, plus le
+ * prélèvement (frais, échéance d'emprunt, abonnement débités par la banque).
+ * Espèces ↔ caisse ; tous les autres ↔ banque, chèque émis compris.
+ */
+export const MODES_OPERATION: Record<string, string> = {
+    especes: 'Espèces',
+    cheque: 'Chèque',
+    virement: 'Virement',
+    carte: 'Carte',
+    prelevement: 'Prélèvement',
+    autre: 'Autre',
+};
+
+/** Taux de TVA admis (CGI marocain) ; « aucun » = pas de TVA. */
+export const TAUX_TVA = [7, 10, 14, 20] as const;
+
+/** Aujourd'hui en date LOCALE (« 2026-11-24 ») : `toISOString()` donnerait la veille après minuit à l'est de Greenwich. */
+export function aujourdHui(): string {
+    const d = new Date();
+
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Un montant TAPÉ en centimes entiers : « 1 250,50 », « 1250.5 » et
+ * « 1 250 » se lisent ; null pour un texte qui n'est pas un montant, et
+ * 'decimales' au-delà du centime (le serveur le refuserait). Espaces (dont
+ * l'espace fine des montants copiés d'un relevé) et virgule décimale admis.
+ */
+export function lireCentimes(saisie: string): number | null | 'decimales' {
+    const net = saisie.replace(/[\s  ]/g, '').replace(',', '.');
+    if (!/^\d+(\.\d*)?$/.test(net)) return null;
+    const [entier, decimales = ''] = net.split('.');
+    if (decimales.length > 2) return 'decimales';
+
+    return Number(entier) * 100 + Number(decimales.padEnd(2, '0'));
+}
+
+/** Le contrôle du champ montant, avec le message que l'écran affiche. */
+export function erreurMontant(saisie: string): string | null {
+    const centimes = lireCentimes(saisie);
+    if (saisie.trim() === '') return 'Saisissez le montant.';
+    if (centimes === 'decimales') return 'Le montant se saisit au centime près : deux décimales au plus.';
+    if (centimes === null) return 'Saisissez un nombre, par exemple 1 250,00.';
+    if (centimes <= 0) return 'Le montant doit être supérieur à zéro.';
+    if (centimes > 999_999_999_999) return "Ce montant dépasse ce qu'une écriture peut porter.";
+
+    return null;
+}
+
+/** Centimes → « 1234.56 », la forme que le serveur attend (jamais un flottant arrondi en route). */
+export const centimesVersMontant = (centimes: number): string =>
+    `${Math.trunc(centimes / 100)}.${String(centimes % 100).padStart(2, '0')}`;
+
+/**
+ * TTC → HT et TVA, en centimes, AVEC L'ARRONDI DU SERVEUR
+ * (OperationsDiversesService::ventiler) : HT = arrondi(TTC / (1 + taux)), et
+ * la TVA est le RESTE — jamais un second arrondi, pour que HT + TVA retombe
+ * exactement sur le TTC payé. L'écran montre donc au centime près ce que
+ * l'écriture portera.
+ */
+export function ventiler(ttcCentimes: number, taux: number | null): { ht: number; tva: number } {
+    if (taux === null || taux <= 0) return { ht: ttcCentimes, tva: 0 };
+    const ht = Math.round((ttcCentimes * 100) / (100 + taux));
+
+    return { ht, tva: ttcCentimes - ht };
+}
+
+/**
+ * Ce qu'une opération rend périmé : tout ce que lit la trésorerie (position,
+ * soldes, mouvements, journal des opérations, chèques à remettre — préfixe
+ * `tresorerie`), le grand livre et ce qui en découle (écritures, balance,
+ * TVA, états, lettrage), le rapprochement, le KPI du tableau de bord, et le
+ * détail d'une facture (un chèque remis porte son bordereau).
+ */
+export function invaliderOperations(queryClient: QueryClient) {
+    for (const cle of ['tresorerie', 'rapprochement', 'rapprochement-index', 'dashboard', 'vente-detail']) {
+        queryClient.invalidateQueries({ queryKey: [cle] });
+    }
+    queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === 'string' && q.queryKey[0].startsWith('compta-') });
+}
+
+/**
+ * La clé d'un chèque reçu dans une liste : un règlement client et une
+ * recette hors facture n'ont pas la même série d'identifiants.
+ */
+export const cleCheque = (c: Pick<ChequeRecu, 'paiement_id' | 'recette_id'>): string =>
+    c.paiement_id !== null ? `p${c.paiement_id}` : `r${c.recette_id}`;
+
+/**
+ * Recette reçue par chèque : sans compte de trésorerie, elle attend en 5111
+ * « Chèques à encaisser » jusqu'à son bordereau de remise.
+ */
+export const estChequeEnTransit = (op: Pick<OperationTresorerie, 'type' | 'mode' | 'compte_tresorerie'>): boolean =>
+    op.type === 'recette' && op.mode === 'cheque' && op.compte_tresorerie === null;

@@ -1,8 +1,12 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
+import { dateFr } from '@/pages/tresorerie/commun';
+import FormulaireOperation, { useComptesTresorerie } from '@/pages/tresorerie/FormulaireOperation';
+import type { OperationTresorerieDetail } from '@/types';
 
 interface CompteRapprochable {
     id: number;
@@ -27,6 +31,21 @@ interface EcritureNonPointee {
     libelle: string | null;
     flux: number;
     montant: string;
+    /**
+     * Pose le solde de départ du compte (solde d'ouverture, à-nouveau de
+     * reprise) : hors de l'écart, aucune ligne de relevé ne lui répond — sauf
+     * un relevé qui porterait son report en ligne, d'où son maintien ici.
+     */
+    solde_initial: boolean;
+}
+
+/** L'opération créée depuis une ligne du relevé, et où en est son pointage. */
+interface Creee {
+    id: number;
+    code: string;
+    etat: 'pointage' | 'pointee' | 'a_pointer';
+    /** Pourquoi la ligne reste à pointer. */
+    raison?: string;
 }
 
 interface LigneReleve {
@@ -86,6 +105,35 @@ export default function Rapprochement() {
     const [selectedId, setSelectedId] = useState<number | null>(() => Number(lien.get('releve')) || null);
     const [error, setError] = useState<string | null>(null);
     const [info, setInfo] = useState<string | null>(null);
+
+    /*
+     * « Créer l'opération » sur une ligne de relevé que rien ne couvre au grand
+     * livre (frais bancaires, agios, virement reçu sans facture) : la dépense
+     * — ou la recette, selon le signe — s'ouvre PRÉ-REMPLIE (date, montant,
+     * libellé, référence, banque du relevé). Une fois enregistrée, la ligne est
+     * pointée sur la ligne bancaire de l'écriture créée : même compte, même
+     * montant, la règle du pointage manuel. Le serveur la refuse-t-il (montant
+     * retouché dans le panneau, par exemple) ? L'opération reste, et la ligne
+     * se pointera à la main ou par le pointage automatique.
+     */
+    const { can } = useAuth();
+    const gestion = can('compta', 'write');
+    const { actives: banques } = useComptesTresorerie();
+    const [creation, setCreation] = useState<{ ligne: LigneReleve; statementId: number; compteCode: string } | null>(null);
+    // Par ligne de relevé : l'opération qui vient d'y être créée. Le résultat
+    // se lit SUR la ligne (et non au-dessus de la liste des relevés, hors de
+    // vue), et « Créer l'opération » n'y est plus proposé : un second clic
+    // créerait la même dépense deux fois.
+    const [creees, setCreees] = useState<Record<number, Creee>>({});
+    // La ligne dont le message doit prendre le focus : le bouton qui avait
+    // ouvert le panneau a disparu avec la création. Posé APRÈS la fermeture
+    // du panneau (effet, donc après que le <dialog> a rendu le focus).
+    const [focusLigne, setFocusLigne] = useState<number | null>(null);
+    useEffect(() => {
+        if (focusLigne === null) return;
+        document.getElementById(`releve-ligne-${focusLigne}-creee`)?.focus();
+        setFocusLigne(null);
+    }, [focusLigne]);
 
     // Formulaire d'import
     const [compteId, setCompteId] = useState(() => lien.get('compte') ?? '');
@@ -176,6 +224,49 @@ export default function Rapprochement() {
         },
     });
 
+    /** La fiche de trésorerie du compte d'un relevé : c'est elle qui portera l'opération. */
+    const ficheDuReleve = (code: string) => banques.find((b) => b.type === 'banque' && b.compte.code === code) ?? null;
+
+    const apresCreation = async (op: OperationTresorerieDetail) => {
+        const c = creation;
+        setCreation(null);
+        if (!c) return;
+        const noter = (creee: Omit<Creee, 'id' | 'code'>) => setCreees((avant) => ({ ...avant, [c.ligne.id]: { id: op.id, code: op.code, ...creee } }));
+        noter({ etat: 'pointage' });
+        setFocusLigne(c.ligne.id);
+
+        // La ligne BANCAIRE de l'écriture d'origine, sur le compte du relevé.
+        const lignesBanque = op.ecritures.find((e) => e.role === 'origine')?.lignes.filter((l) => l.compte.code === c.compteCode) ?? [];
+        const ligneBanque = lignesBanque.find(
+            (l) => Math.abs(parseFloat(l.debit) - parseFloat(l.credit) - parseFloat(c.ligne.montant)) < 0.005,
+        );
+
+        if (!ligneBanque) {
+            noter({
+                etat: 'a_pointer',
+                raison:
+                    lignesBanque.length === 0
+                        ? "son écriture n'est pas sur le compte de ce relevé"
+                        : 'son montant diffère de celui de la ligne',
+            });
+            return;
+        }
+
+        try {
+            const { data } = await api.post<{ data: Etat }>(`/compta/rapprochement/lignes/${c.ligne.id}/pointer`, {
+                ecriture_ligne_id: ligneBanque.id,
+            });
+            appliquerEtat(data.data);
+            noter({ etat: 'pointee' });
+        } catch (err) {
+            noter({ etat: 'a_pointer', raison: errMsg(err, 'le pointage a échoué').replace(/\.$/, '') });
+        }
+        // Relu par-dessus la relecture qu'a lancée l'enregistrement : elle
+        // pourrait arriver après le pointage et l'effacer de l'écran.
+        queryClient.invalidateQueries({ queryKey: ['rapprochement', c.statementId] });
+        rafraichirIndex();
+    };
+
     return (
         <div className="space-y-4">
             {/* Import d'un relevé */}
@@ -237,8 +328,10 @@ export default function Rapprochement() {
                 </div>
             </div>
 
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-            {info && <div className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{info}</div>}
+            {/* Régions vivantes TOUJOURS présentes : un message qui y arrive est
+                annoncé (une région qui apparaît avec son texte ne l'est pas). */}
+            <div role="alert">{error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}</div>
+            <div role="status">{info && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{info}</p>}</div>
 
             {/* Relevés existants */}
             {(index?.releves.length ?? 0) > 0 && (
@@ -318,9 +411,16 @@ export default function Rapprochement() {
                         </span>
                     </div>
 
-                    {/* Lignes du relevé */}
-                    <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                        <div className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-900">
+                    {/* Lignes du relevé. Défilantes au clavier aussi (tabindex) :
+                        avec « Créer l'opération », la colonne de rapprochement
+                        dépasse un téléphone. La région porte le nom du tableau. */}
+                    <div
+                        tabIndex={0}
+                        role="region"
+                        aria-labelledby="rapprochement-lignes-titre"
+                        className="overflow-x-auto rounded-xl bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    >
+                        <div id="rapprochement-lignes-titre" className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-900">
                             Lignes du relevé — {etat.statement.compte.code} {etat.statement.compte.label}
                         </div>
                         <table className="w-full text-left text-sm">
@@ -337,6 +437,7 @@ export default function Rapprochement() {
                                     const candidates = etat.ecritures_non_pointees.filter(
                                         (e) => Math.abs(e.flux - parseFloat(l.montant)) < 0.005,
                                     );
+                                    const creee = creees[l.id];
                                     return (
                                         <tr key={l.id} className={l.rapprochee ? 'bg-emerald-50/40' : ''}>
                                             <td className="px-4 py-2 text-slate-600">{l.date_operation}</td>
@@ -346,6 +447,28 @@ export default function Rapprochement() {
                                             </td>
                                             <td className="px-4 py-2 text-right"><Montant value={l.montant} /></td>
                                             <td className="px-4 py-2">
+                                                {/* Le résultat d'une création, à la même place quel que soit
+                                                    l'état de la ligne : le focus y reste quand le pointage
+                                                    la fait basculer. Relu à chaque étape (role="status"). */}
+                                                {creee && (
+                                                    <p
+                                                        id={`releve-ligne-${l.id}-creee`}
+                                                        tabIndex={-1}
+                                                        role="status"
+                                                        className={`mb-1 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                                                            creee.etat === 'a_pointer' ? 'text-amber-800' : 'text-emerald-700'
+                                                        }`}
+                                                    >
+                                                        <Link to={`/tresorerie?operation=${creee.id}`} className="font-medium underline">
+                                                            {creee.code}
+                                                        </Link>{' '}
+                                                        {creee.etat === 'pointage'
+                                                            ? 'créée — pointage de la ligne…'
+                                                            : creee.etat === 'pointee'
+                                                              ? 'créée et pointée sur cette ligne.'
+                                                              : `créée, ligne à pointer à la main : ${creee.raison}.`}
+                                                    </p>
+                                                )}
                                                 {l.rapprochee ? (
                                                     <div className="flex items-center gap-2">
                                                         <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
@@ -358,13 +481,44 @@ export default function Rapprochement() {
                                                             dépointer
                                                         </button>
                                                     </div>
-                                                ) : candidates.length > 0 ? (
-                                                    <PointerLigne
-                                                        candidates={candidates}
-                                                        onPointer={(ecritureLigneId) => pointer.mutate({ ligneId: l.id, ecritureLigneId })}
-                                                    />
                                                 ) : (
-                                                    <span className="text-xs text-slate-400">aucune écriture de même montant</span>
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        {candidates.length > 0 ? (
+                                                            <PointerLigne
+                                                                candidates={candidates}
+                                                                onPointer={(ecritureLigneId) => pointer.mutate({ ligneId: l.id, ecritureLigneId })}
+                                                            />
+                                                        ) : (
+                                                            <span className="text-xs text-slate-400">aucune écriture de même montant</span>
+                                                        )}
+                                                        {/* Seulement si RIEN au grand livre n'a ce montant : une
+                                                            écriture candidate (un règlement par chèque, par exemple)
+                                                            se pointe, elle ne se ressaisit pas. Et plus après une
+                                                            création sur cette ligne. */}
+                                                        {gestion &&
+                                                            !creee &&
+                                                            candidates.length === 0 &&
+                                                            ficheDuReleve(etat.statement.compte.code) &&
+                                                            parseFloat(l.montant) !== 0 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setCreation({
+                                                                        ligne: l,
+                                                                        statementId: etat.statement.id,
+                                                                        compteCode: etat.statement.compte.code,
+                                                                    })
+                                                                }
+                                                                className="relative rounded border border-emerald-300 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                                                            >
+                                                                Créer l'opération
+                                                                <span className="sr-only">
+                                                                    {' '}
+                                                                    pour la ligne du {dateFr(l.date_operation)}, {l.libelle}
+                                                                </span>
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </td>
                                         </tr>
@@ -377,7 +531,7 @@ export default function Rapprochement() {
                     {/* Écritures comptables non pointées */}
                     <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
                         <div className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-900">
-                            Écritures du compte non pointées ({etat.ecritures_non_pointees.length})
+                            Écritures du compte non pointées ({etat.ecritures_non_pointees.filter((e) => !e.solde_initial).length})
                         </div>
                         {etat.ecritures_non_pointees.length === 0 ? (
                             <div className="px-4 py-6 text-center text-sm text-slate-400">
@@ -389,7 +543,14 @@ export default function Rapprochement() {
                                     {etat.ecritures_non_pointees.map((e) => (
                                         <tr key={e.id}>
                                             <td className="px-4 py-2 text-slate-600">{e.date}</td>
-                                            <td className="px-4 py-2 text-slate-700">{e.libelle || '—'}</td>
+                                            <td className="px-4 py-2 text-slate-700">
+                                                {e.libelle || '—'}
+                                                {e.solde_initial && (
+                                                    <span className="block text-xs text-slate-500">
+                                                        Solde de départ du compte : hors de l'écart, à pointer seulement si le relevé le reporte en ligne.
+                                                    </span>
+                                                )}
+                                            </td>
                                             <td className="px-4 py-2 text-right"><Montant value={e.montant} /></td>
                                         </tr>
                                     ))}
@@ -398,6 +559,38 @@ export default function Rapprochement() {
                         )}
                     </div>
                 </div>
+            )}
+
+            {creation && (
+                <FormulaireOperation
+                    // Débit au relevé (montant négatif) : l'argent est sorti, c'est une dépense.
+                    type={parseFloat(creation.ligne.montant) < 0 ? 'depense' : 'recette'}
+                    compte={(() => {
+                        const fiche = ficheDuReleve(creation.compteCode);
+
+                        return fiche ? { id: fiche.id, type: fiche.type } : null;
+                    })()}
+                    // La banque du relevé, sans choix : ailleurs, l'écriture ne
+                    // pourrait pas se rapprocher de cette ligne.
+                    compteVerrouille
+                    preRemplissage={{
+                        date: creation.ligne.date_operation,
+                        montant: Math.abs(parseFloat(creation.ligne.montant)).toFixed(2).replace('.', ','),
+                        libelle: creation.ligne.libelle,
+                        reference: creation.ligne.reference ?? undefined,
+                        // Ce que la banque passe sans chèque ni espèces : prélevé, ou reçu par virement.
+                        mode: parseFloat(creation.ligne.montant) < 0 ? 'prelevement' : 'virement',
+                    }}
+                    contexte={
+                        <>
+                            Ligne du relevé du {dateFr(creation.ligne.date_operation)} : {creation.ligne.libelle}{' '}
+                            <span className="whitespace-nowrap font-medium tabular-nums">{formatMAD(creation.ligne.montant)}</span>. Elle sera
+                            pointée sur l'écriture créée.
+                        </>
+                    }
+                    onFermer={() => setCreation(null)}
+                    onEnregistree={apresCreation}
+                />
             )}
         </div>
     );

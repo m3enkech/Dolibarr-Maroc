@@ -8,6 +8,7 @@ use App\Modules\Compta\Models\Compte;
 use App\Modules\Compta\Models\EcritureLigne;
 use App\Modules\Compta\Models\Exercice;
 use App\Modules\Tresorerie\Models\CompteTresorerie;
+use App\Modules\Tresorerie\Models\OperationTresorerie;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -158,6 +159,15 @@ class RapprochementBancaireService
      * solde_rapproche = solde_comptable + Σ(relevé non pointé) − Σ(compta non pointée)
      * Le rapprochement est équilibré quand solde_rapproche == solde_final du relevé.
      *
+     * Les écritures qui POSENT un solde (solde d'ouverture de trésorerie,
+     * à-nouveaux d'une reprise de balance) restent dans le solde comptable,
+     * mais ne comptent pas dans la « compta non pointée » : un relevé porte
+     * des mouvements, son solde de départ est un en-tête, et aucune ligne ne
+     * leur répondra. Comptées, elles laissaient au premier rapprochement d'un
+     * compte ouvert un écart permanent égal au solde d'ouverture. Elles
+     * restent listées (`solde_initial`) et pointables, pour le relevé qui
+     * porterait son report en ligne (« Solde reporté »).
+     *
      * @return array<string, mixed>
      */
     public function etat(BankStatement $statement): array
@@ -168,7 +178,7 @@ class RapprochementBancaireService
         $nonPointees = $this->ecrituresNonPointees($statement->compte_id);
 
         $releveNonPointe = round($statement->lignes->whereNull('ecriture_ligne_id')->sum(fn ($l) => (float) $l->montant), 2);
-        $comptaNonPointe = round($nonPointees->sum('flux'), 2);
+        $comptaNonPointe = round($nonPointees->where('solde_initial', false)->sum('flux'), 2);
 
         $soldeRapproche = round($soldeComptable + $releveNonPointe - $comptaNonPointe, 2);
         $soldeFinal = round((float) $statement->solde_final, 2);
@@ -220,11 +230,20 @@ class RapprochementBancaireService
      * tombait à zéro, le manque passait inaperçu. Écartés partout ENSEMBLE
      * (solde, non pointées, pointage manuel) : n'en écarter qu'un ferait
      * apparaître un faux écart.
+     *
+     * De même, ENSEMBLE, les deux écritures d'une opération de trésorerie
+     * ANNULÉE (origine et contre-passation) : l'annulation n'est permise que
+     * si l'origine n'est pas pointée, c'est-à-dire tant que la banque ne l'a
+     * pas passée — aucune des deux ne paraîtra sur un relevé. Gardées, elles
+     * restaient « à pointer » pour toujours, et le pointage automatique
+     * pouvait rapprocher l'origine annulée d'une ligne du relevé qui revenait
+     * à l'opération ressaisie, du même montant.
      */
     private function lignesDuCompte(int $compteId): Builder
     {
         return EcritureLigne::where('compte_id', $compteId)
-            ->whereNotIn('ecriture_id', Exercice::ecrituresANouveauDeCloture() ?: [0]);
+            ->whereNotIn('ecriture_id', Exercice::ecrituresANouveauDeCloture() ?: [0])
+            ->whereNotIn('ecriture_id', OperationTresorerie::ecrituresNeutralisees());
     }
 
     /** Solde comptable du compte (Σ débit − crédit) jusqu'à une date incluse. */
@@ -243,6 +262,7 @@ class RapprochementBancaireService
     private function ecrituresNonPointees(int $compteId)
     {
         $pointees = BankStatementLine::whereNotNull('ecriture_ligne_id')->pluck('ecriture_ligne_id')->all();
+        $soldesInitiaux = OperationTresorerie::ecrituresDeSoldeInitial()->pluck('id')->flip();
 
         return $this->lignesDuCompte($compteId)
             ->whereNotIn('id', $pointees ?: [0])
@@ -255,6 +275,8 @@ class RapprochementBancaireService
                 'libelle' => $l->libelle ?: $l->ecriture?->libelle,
                 'flux' => round((float) $l->debit - (float) $l->credit, 2),
                 'montant' => number_format(round((float) $l->debit - (float) $l->credit, 2), 2, '.', ''),
+                // Pose le solde de départ du compte (voir etat()).
+                'solde_initial' => $soldesInitiaux->has($l->ecriture_id),
             ])
             ->filter(fn ($e) => abs($e['flux']) >= self::EPSILON);
     }

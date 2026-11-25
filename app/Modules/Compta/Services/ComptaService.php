@@ -12,6 +12,7 @@ use App\Modules\Compta\Models\EcritureLigne;
 use App\Modules\Compta\Models\Exercice;
 use App\Modules\Compta\PlanComptableMarocain;
 use App\Modules\Tresorerie\Models\CompteTresorerie;
+use App\Modules\Tresorerie\Services\CompteDeReglement;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Models\Paiement;
 use Illuminate\Support\Carbon;
@@ -20,7 +21,11 @@ use Illuminate\Validation\ValidationException;
 
 class ComptaService
 {
-    /** Mode de paiement → clé de mapping (compte de trésorerie). */
+    /**
+     * Mode de paiement → clé de mapping (compte de trésorerie) d'un règlement
+     * sans compte choisi. Le chèque y vaut pour un chèque REÇU : un chèque
+     * ÉMIS va en banque (voir cleDuMode).
+     */
     private const MODE_VERS_MAPPING = [
         'especes' => 'caisse',
         'cheque' => 'cheques',
@@ -101,9 +106,26 @@ class ComptaService
         return $mapping->compte;
     }
 
-    /** Clé de mapping qui reçoit un règlement de ce mode quand aucun compte n'est choisi. */
-    public static function cleDuMode(string $mode): string
+    /**
+     * Clé de mapping qui reçoit un règlement de ce mode et de ce sens quand
+     * aucun compte n'est choisi.
+     *
+     * Le chèque dépend du SENS (décision du 24/11/2026, règle CGNC) :
+     *   - REÇU d'un client, il attend en 5111 « Chèques à encaisser » jusqu'à
+     *     sa remise en banque (bordereau de remise, module Trésorerie) ;
+     *   - ÉMIS (fournisseur, remboursement d'avoir, dépense), il est tiré sur
+     *     la banque, CRÉDITÉE dès l'émission : la provision est engagée, et le
+     *     rapprochement attend le débit du relevé sur ce compte-là. Jusqu'au
+     *     24/11/2026 il était crédité en 5111 ; ces écritures-là restent
+     *     telles quelles (SoldesTresorerieService::transitCheques les montre
+     *     comme chèques émis), seuls les règlements suivants changent.
+     */
+    public static function cleDuMode(string $mode, string $sens = CompteDeReglement::ENCAISSEMENT): string
     {
+        if ($mode === 'cheque' && $sens === CompteDeReglement::DECAISSEMENT) {
+            return 'banque';
+        }
+
         return self::MODE_VERS_MAPPING[$mode] ?? 'banque';
     }
 
@@ -298,13 +320,14 @@ class ComptaService
      *   Débit  compte de la trésorerie choisie, sinon 5141/5161/5111 selon le mode
      *   Crédit 3421 Clients
      * Pour un avoir, le paiement est un remboursement : écriture inversée
-     * (débit clients, crédit trésorerie).
+     * (débit clients, crédit trésorerie) — et un chèque de remboursement est
+     * ÉMIS, donc tiré sur la banque, jamais sur 5111 (cleDuMode).
      */
     public function ecrireEncaissement(Paiement $paiement, DocumentVente $document): Ecriture
     {
-        $cle = self::MODE_VERS_MAPPING[$paiement->mode] ?? 'banque';
         $montant = (float) $paiement->montant;
         $estAvoir = $document->type === DocumentVente::TYPE_AVOIR;
+        $cle = self::cleDuMode($paiement->mode, $estAvoir ? CompteDeReglement::DECAISSEMENT : CompteDeReglement::ENCAISSEMENT);
 
         $tresorerie = ['compte' => $this->compteDeTresorerie($paiement->compte_tresorerie_id, $cle), 'debit' => $estAvoir ? 0 : $montant, 'credit' => $estAvoir ? $montant : 0];
         $clients = ['compte' => $this->compteParDefaut('clients'), 'debit' => $estAvoir ? $montant : 0, 'credit' => $estAvoir ? 0 : $montant, 'tiers_id' => $document->tiers_id];
@@ -380,13 +403,14 @@ class ComptaService
     /**
      * Écriture de décaissement (journal BQ) :
      *   Débit  4411 Fournisseurs
-     *   Crédit compte de la trésorerie choisie, sinon 5141/5161/5111 selon le mode
+     *   Crédit compte de la trésorerie choisie, sinon 5141/5161 selon le mode —
+     *          un chèque émis sans banque choisie part sur la banque par défaut
      */
     public function ecrireDecaissement(
         PaiementFournisseur $paiement,
         DocumentAchat $document,
     ): Ecriture {
-        $cle = self::MODE_VERS_MAPPING[$paiement->mode] ?? 'banque';
+        $cle = self::cleDuMode($paiement->mode, CompteDeReglement::DECAISSEMENT);
 
         return $this->creerEcriture(
             journal: Ecriture::JOURNAL_TRESORERIE,

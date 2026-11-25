@@ -5,7 +5,9 @@ namespace App\Modules\Compta\Services;
 use App\Modules\Compta\Models\Compte;
 use App\Modules\Compta\Models\Ecriture;
 use App\Modules\Tresorerie\Models\CompteTresorerie;
+use App\Modules\Tresorerie\Models\OperationTresorerie;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -38,6 +40,7 @@ class OuvertureService
             ->whereIn('comptes.code', array_column($lignes, 'code'))
             ->get(['comptes.code', 'comptes_tresorerie.type', 'comptes_tresorerie.libelle'])
             ->keyBy('code');
+        $ouvertes = $this->ouverturesDeTresorerie(array_column($lignes, 'code'));
 
         return [
             'lignes' => array_map(fn ($l) => [
@@ -49,6 +52,9 @@ class OuvertureService
                 'tresorerie' => $fiches->has($l['code'])
                     ? ['type' => $fiches[$l['code']]->type, 'libelle' => $fiches[$l['code']]->libelle]
                     : null,
+                // Code de la pièce OUV-… si ce compte a déjà son solde
+                // d'ouverture de trésorerie : l'import sera refusé (importer()).
+                'ouverture_tresorerie' => $ouvertes[$l['code']]->piece ?? null,
             ], $lignes),
             'total_debit' => number_format($totalDebit, 2, '.', ''),
             'total_credit' => number_format($totalCredit, 2, '.', ''),
@@ -75,6 +81,26 @@ class OuvertureService
         if ($parsed === []) {
             throw ValidationException::withMessages([
                 'fichier' => 'Aucune ligne exploitable (colonnes attendues : Compte, Libellé, Débit, Crédit).',
+            ]);
+        }
+
+        // Une banque ou une caisse qui a déjà son solde d'ouverture de
+        // trésorerie (OuvertureTresorerieService) : l'à-nouveau la
+        // compterait deux fois. Le module refuse déjà l'inverse (une
+        // ouverture sur un compte repris) ; ici, le même refus dans l'autre
+        // sens, ligne par ligne, avec la pièce à annuler.
+        $mouvementees = array_column(array_filter($parsed, fn ($l) => $l['debit'] >= self::EPSILON || $l['credit'] >= self::EPSILON), 'code');
+        $ouvertes = $this->ouverturesDeTresorerie($mouvementees);
+
+        if ($ouvertes->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'fichier' => $ouvertes->map(fn ($o) => sprintf(
+                    'Le compte %s (« %s ») a déjà un solde d\'ouverture de trésorerie (%s) : annulez-le d\'abord '
+                    .'(Trésorerie, détail de l\'opération, « Annuler » : contre-passation à sa date), sinon ce compte compterait deux fois.',
+                    $o->code,
+                    $o->libelle,
+                    $o->piece,
+                ))->values()->all(),
             ]);
         }
 
@@ -107,6 +133,31 @@ class OuvertureService
                 $reference,
             );
         });
+    }
+
+    /**
+     * Soldes d'ouverture de trésorerie EN VIGUEUR posés sur ces codes de
+     * comptes, par code : la pièce OUV-… et le libellé de la banque ou de la
+     * caisse. Scopé par le modèle : seules les fiches de l'entreprise.
+     *
+     * @param  list<string>  $codes
+     * @return Collection<string, object{code: string, libelle: string, piece: string}>
+     */
+    private function ouverturesDeTresorerie(array $codes)
+    {
+        if ($codes === []) {
+            return collect();
+        }
+
+        return OperationTresorerie::query()
+            ->where('operations_tresorerie.type', OperationTresorerie::TYPE_OUVERTURE)
+            ->where('operations_tresorerie.statut', OperationTresorerie::STATUT_VALIDE)
+            ->join('comptes_tresorerie', 'comptes_tresorerie.id', '=', 'operations_tresorerie.compte_tresorerie_id')
+            ->join('comptes', 'comptes.id', '=', 'comptes_tresorerie.compte_id')
+            ->whereIn('comptes.code', array_values(array_unique($codes)))
+            ->orderBy('comptes.code')
+            ->get(['comptes.code', 'comptes_tresorerie.libelle', 'operations_tresorerie.code as piece'])
+            ->keyBy('code');
     }
 
     /**

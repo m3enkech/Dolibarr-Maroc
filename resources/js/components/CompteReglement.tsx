@@ -24,16 +24,21 @@ import type { ChoixComptesReglement, CompteTresorerieResume, SensReglement } fro
  * sélectionnée, que le serveur refuserait.
  *
  * SEUL UN CHOIX EXPLICITE PART AU SERVEUR. Sans geste de l'utilisateur, rien
- * n'est envoyé et le serveur applique le défaut du mode TEL QU'IL EST à
- * l'enregistrement — c'est ce qui garantit, à une ou à dix banques, les
- * mêmes écritures qu'avant ce module. Présélectionner la banque par défaut
- * et l'envoyer faisait basculer un chèque émis de 5111 vers 5141 dès la
- * deuxième banque, et suivait un défaut périmé si le plan comptable venait
- * de le déplacer.
+ * n'est envoyé et le serveur applique le défaut du mode et du sens TEL QU'IL
+ * EST à l'enregistrement : il suit le plan comptable même quand celui-ci
+ * vient de déplacer le défaut, et un chèque reçu reste au transit 5111 —
+ * présélectionner une banque et l'envoyer l'aurait porté en banque avant
+ * même sa remise.
  *
- * LE DÉFAUT AFFICHÉ EST CELUI DU SERVEUR (`sans_choix`). Pour un chèque, même
- * émis, c'est le transit 5111, aucune banque : la liste s'ouvre alors sur
- * cette option, et aucune banque n'y est dite « par défaut ».
+ * LE DÉFAUT AFFICHÉ EST CELUI DU SERVEUR (`sans_choix_par_sens`), POUR LE
+ * SENS DU RÈGLEMENT. Un chèque REÇU attend en 5111, aucune banque : la liste
+ * s'ouvrirait sur cette option (encaissement, où le champ ne s'affiche
+ * d'ailleurs pas — `chequeRecu`). Un chèque ÉMIS — règlement fournisseur,
+ * remboursement d'avoir, effet à payer — part depuis le 24/11/2026 sur la
+ * banque par défaut (CGNC : la banque est créditée à l'émission) : en
+ * décaissement, le transit n'est plus proposé et la banque par défaut est
+ * marquée comme telle. Les chèques émis AVANT restent en 5111 ; la position
+ * de trésorerie les montre à part.
  */
 export function useCompteReglement(sens: SensReglement, mode: string, actif = true) {
     const { data } = useQuery({
@@ -57,8 +62,11 @@ export function useCompteReglement(sens: SensReglement, mode: string, actif = tr
     const types = data?.regles[mode]?.[sens];
     const compatibles = types ? (data?.data ?? []).filter((c) => types.includes(c.type)) : [];
     // Sans choix, le serveur vise-t-il une fiche de la liste (banque, caisse)
-    // ou le transit des chèques, qui n'en est pas une ?
-    const cleSansChoix = data?.sans_choix?.[mode];
+    // ou le transit des chèques, qui n'en est pas une ? Lu pour CE sens : un
+    // chèque reçu va au transit, un chèque émis à la banque. (`sans_choix`
+    // seul répond déjà pour le sens demandé ; la table par sens rend la
+    // lecture explicite.)
+    const cleSansChoix = data?.sans_choix_par_sens?.[sens]?.[mode] ?? data?.sans_choix?.[mode];
     const transit = cleSansChoix !== undefined && cleSansChoix !== 'banque' && cleSansChoix !== 'caisse';
     const choisi = compatibles.find((c) => c.id === choix) ?? null;
     const parDefaut = transit ? null : (compatibles.find((c) => c.est_defaut) ?? null);

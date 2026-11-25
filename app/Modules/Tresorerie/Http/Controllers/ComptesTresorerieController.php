@@ -94,18 +94,19 @@ class ComptesTresorerieController extends Controller
             'sens' => ['nullable', Rule::in([CompteDeReglement::ENCAISSEMENT, CompteDeReglement::DECAISSEMENT])],
         ]);
 
+        $sensDemande = $filtre['sens'] ?? CompteDeReglement::ENCAISSEMENT;
         $types = isset($filtre['mode'])
-            ? CompteDeReglement::typesCompatibles($filtre['mode'], $filtre['sens'] ?? CompteDeReglement::ENCAISSEMENT)
+            ? CompteDeReglement::typesCompatibles($filtre['mode'], $sensDemande)
             : CompteTresorerie::TYPES;
         $defauts = $this->service->defauts();
 
         $regles = [];
-        $sansChoix = [];
+        $sansChoixParSens = [];
         foreach ($modes as $mode) {
             foreach ([CompteDeReglement::ENCAISSEMENT, CompteDeReglement::DECAISSEMENT] as $sens) {
                 $regles[$mode][$sens] = CompteDeReglement::typesCompatibles($mode, $sens);
+                $sansChoixParSens[$sens][$mode] = CompteDeReglement::cleParDefaut($mode, $sens);
             }
-            $sansChoix[$mode] = CompteDeReglement::cleParDefaut($mode);
         }
 
         return response()->json([
@@ -121,10 +122,14 @@ class ComptesTresorerieController extends Controller
             // Types admis par mode et par sens : l'écran filtre lui-même
             // quand le mode change, sans redemander la liste.
             'regles' => $regles,
-            // Ce que fait le serveur quand rien n'est choisi, par mode :
-            // « banque »/« caisse » = le compte est_defaut de ce type ;
-            // « cheques » = le transit 5111, aucune fiche de la liste.
-            'sans_choix' => $sansChoix,
+            // Ce que fait le serveur quand rien n'est choisi, par mode, pour
+            // le SENS demandé (encaissement si absent) : « banque »/« caisse »
+            // = le compte est_defaut de ce type ; « cheques » = le transit
+            // 5111, aucune fiche de la liste. Le chèque dépend du sens : reçu,
+            // il attend en 5111 ; émis, il part sur la banque par défaut.
+            'sans_choix' => $sansChoixParSens[$sensDemande],
+            // Les deux sens d'un coup, pour un écran qui les mêle.
+            'sans_choix_par_sens' => $sansChoixParSens,
         ]);
     }
 

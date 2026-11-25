@@ -290,12 +290,13 @@ class AchatsTest extends TestCase
         ]);
         $solde->assertOk()->assertJsonPath('data.statut', 'paye');
 
-        // Écritures BQ : débit 4411, crédit 5141 (virement) et 5111 (chèque).
+        // Écritures BQ : débit 4411, crédit 5141 pour le virement ET pour le
+        // chèque — un chèque ÉMIS est tiré sur la banque, plus sur 5111.
         $bq = $this->withToken($token)->getJson('/api/v1/compta/ecritures?journal=BQ');
         $bq->assertJsonPath('meta.total', 2);
         $lignes = collect($bq->json('data'))->flatMap(fn ($e) => $e['lignes']);
-        $this->assertSame('700.00', $lignes->firstWhere('compte_code', '5141')['credit']);
-        $this->assertSame('500.00', $lignes->firstWhere('compte_code', '5111')['credit']);
+        $this->assertEqualsCanonicalizing(['700.00', '500.00'], $lignes->where('compte_code', '5141')->pluck('credit')->all());
+        $this->assertNull($lignes->firstWhere('compte_code', '5111'));
         $this->assertSame('1200.00', number_format(
             $lignes->where('compte_code', '4411')->sum(fn ($l) => (float) $l['debit']), 2, '.', '',
         ));

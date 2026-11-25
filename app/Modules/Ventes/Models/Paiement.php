@@ -21,6 +21,9 @@ class Paiement extends Model
             'date_paiement' => 'date:Y-m-d',
             'montant' => 'decimal:2',
             'compte_tresorerie_id' => 'integer',
+            // Chèque reçu sorti de 5111 par une écriture manuelle (remise passée
+            // en OD avant les bordereaux) : posé par la trésorerie, jamais saisi.
+            'remis_hors_bordereau_at' => 'datetime',
         ];
     }
 

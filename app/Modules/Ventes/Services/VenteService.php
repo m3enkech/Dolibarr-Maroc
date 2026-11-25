@@ -4,6 +4,8 @@ namespace App\Modules\Ventes\Services;
 
 use App\Core\Sequences\SequenceService;
 use App\Modules\Catalogue\Models\Produit;
+use App\Modules\Catalogue\Models\ProduitConditionnement;
+use App\Modules\Catalogue\Services\TarifService;
 use App\Modules\Tresorerie\Services\CompteDeReglement;
 use App\Modules\Ventes\Events\AvoirValide;
 use App\Modules\Ventes\Events\BonLivraisonValide;
@@ -30,7 +32,7 @@ class VenteService
 
     public function __construct(
         private SequenceService $sequences,
-        private \App\Modules\Catalogue\Services\TarifService $tarifs,
+        private TarifService $tarifs,
         private CompteDeReglement $compteDeReglement,
     ) {}
 
@@ -526,7 +528,9 @@ class VenteService
         // Banque ou caisse choisie : validée ici, sous le droit des ventes. Un
         // avoir se rembourse — c'est une sortie, où un chèque est émis sur une
         // banque ; un chèque reçu, lui, transite par 5111. Sans choix (caisse,
-        // abonnements, reprise), le compte par défaut du mode, comme avant.
+        // abonnements, reprise), le compte par défaut du mode et du sens : un
+        // chèque de remboursement part sur la banque par défaut, plus sur 5111
+        // (ComptaService::cleDuMode).
         $compteTresorerie = $this->compteDeReglement->resoudre(
             $data['compte_tresorerie_id'] ?? null,
             $data['mode'],
@@ -578,7 +582,7 @@ class VenteService
             // Vente au colis : le carton est converti en unité de stock, car
             // c'est en unité de stock que raisonnent le stock et la compta.
             $conditionnement = ! empty($data['conditionnement_id'])
-                ? \App\Modules\Catalogue\Models\ProduitConditionnement::find($data['conditionnement_id'])
+                ? ProduitConditionnement::find($data['conditionnement_id'])
                 : null;
             // Un nombre de colis nul ou absent n'est pas un colis : on garde la
             // quantité envoyée plutôt que d'en déduire 0 × 12 = 0 en silence.

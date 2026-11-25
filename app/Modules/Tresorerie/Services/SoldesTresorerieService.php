@@ -8,6 +8,7 @@ use App\Modules\Compta\Models\Ecriture;
 use App\Modules\Compta\Models\Exercice;
 use App\Modules\Effets\Models\Effet;
 use App\Modules\Tiers\Models\Tiers;
+use App\Modules\Tresorerie\Models\OperationTresorerie;
 use App\Modules\Ventes\Models\DocumentVente;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -89,7 +90,47 @@ class SoldesTresorerieService
     }
 
     /**
+     * Le plus bas solde du compte à partir de la date incluse : son solde ce
+     * jour-là, puis après chaque jour mouvementé ensuite. C'est ce qu'une
+     * sortie datée de ce jour peut prendre sans rendre le compte créditeur,
+     * ni ce jour-là ni plus tard — une dépense antidatée ne doit pas creuser
+     * un trou sous une sortie déjà passée.
+     */
+    public function soldeMinimalDepuis(int $compteId, string $date): float
+    {
+        $solde = $this->soldes([$compteId], $date)[$compteId];
+        $minimum = $solde;
+
+        $this->lignes()
+            ->where('el.compte_id', $compteId)
+            ->whereDate('e.date_ecriture', '>', $date)
+            ->groupBy('e.date_ecriture')
+            ->orderBy('e.date_ecriture')
+            ->selectRaw('e.date_ecriture as jour, SUM(el.debit) - SUM(el.credit) as flux')
+            ->get()
+            ->each(function ($jour) use (&$solde, &$minimum) {
+                $solde = round($solde + (float) $jour->flux, 2);
+                $minimum = min($minimum, $solde);
+            });
+
+        return $minimum;
+    }
+
+    /**
      * Lignes non pointées sur un relevé bancaire, par compte, jusqu'à la date.
+     *
+     * Hors écritures d'une opération de trésorerie ANNULÉE (l'origine et sa
+     * contre-passation) : elles s'annulent l'une l'autre et aucune banque ne
+     * les portera sur un relevé — comptées, elles resteraient « à pointer »
+     * pour toujours. Le rapprochement les écarte de même
+     * (RapprochementBancaireService::lignesDuCompte).
+     *
+     * Hors écritures qui POSENT un solde (solde d'ouverture de trésorerie en
+     * vigueur, à-nouveaux d'une reprise de balance) : un relevé porte des
+     * mouvements, son solde de départ est un en-tête — aucune ligne ne leur
+     * répond, elles resteraient « à pointer » pour toujours
+     * (OperationTresorerie::ecrituresDeSoldeInitial, même règle au
+     * rapprochement).
      *
      * @param  list<int>  $compteIds
      * @return array<int, int>
@@ -102,12 +143,26 @@ class SoldesTresorerieService
             return $nombres;
         }
 
+        $entreprise = TenantScope::currentTenantId();
+
         $this->lignes()
             ->whereIn('el.compte_id', $compteIds)
             ->whereDate('e.date_ecriture', '<=', $au)
             ->whereNotExists(fn ($q) => $q->selectRaw('1')
                 ->from('bank_statement_lines as bsl')
                 ->whereColumn('bsl.ecriture_ligne_id', 'el.id'))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')
+                ->from('operations_tresorerie as ot')
+                ->whereColumn('ot.id', 'e.operation_tresorerie_id')
+                ->where('ot.tenant_id', $entreprise)
+                ->where('ot.statut', OperationTresorerie::STATUT_ANNULEE))
+            ->where('e.journal', '<>', Ecriture::JOURNAL_A_NOUVEAUX)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')
+                ->from('operations_tresorerie as ouv')
+                ->whereColumn('ouv.ecriture_id', 'e.id')
+                ->where('ouv.tenant_id', $entreprise)
+                ->where('ouv.type', OperationTresorerie::TYPE_OUVERTURE)
+                ->where('ouv.statut', OperationTresorerie::STATUT_VALIDE))
             ->groupBy('el.compte_id')
             ->selectRaw('el.compte_id, COUNT(*) as nombre')
             ->get()
@@ -127,6 +182,17 @@ class SoldesTresorerieService
      * pour un an), redistribués en PHP. Regrouper par mois en SQL demanderait
      * strftime sur SQLite et to_char sur PostgreSQL.
      *
+     * ENTRÉES ET SORTIES sont des flux NETS PAR ÉCRITURE sur l'ensemble des
+     * comptes demandés : un virement entre deux d'entre eux (banque → caisse)
+     * n'entre ni ne sort rien de l'ensemble, il pèse 0 — sur un seul compte,
+     * il reste une sortie ou une entrée. Les deux écritures d'une opération
+     * ANNULÉE (origine et contre-passation, souvent à des jours différents)
+     * sont écartées des flux : rien n'est entré ni sorti. Sommer débits et
+     * crédits gonflait les deux colonnes de chaque virement et de chaque
+     * annulation, et le prévisionnel (lot 3) doit reprendre ces flux comme
+     * « réalisé ». Le SOLDE, lui, suit tout le grand livre jour par jour :
+     * entre une dépense et son annulation, l'argent manquait bel et bien.
+     *
      * @param  list<int>  $compteIds
      * @return list<array{periode: string, debut: string, fin: string, entrees: string, sorties: string, solde: string}>
      */
@@ -136,7 +202,8 @@ class SoldesTresorerieService
         $debut = $periodes[0]['debut']->toDateString();
 
         $solde = 0.0;
-        $parJour = [];
+        $netParJour = [];
+        $fluxParJour = [];
 
         if ($compteIds !== []) {
             $solde = round((float) $this->lignes()
@@ -144,15 +211,38 @@ class SoldesTresorerieService
                 ->whereDate('e.date_ecriture', '<', $debut)
                 ->sum(DB::raw('el.debit - el.credit')), 2);
 
-            $this->lignes()
+            // Le net de chaque écriture sur l'ensemble des comptes, puis, par
+            // jour dans la base (un rang par jour, pas un par écriture) : la
+            // variation du solde (tout), les entrées et les sorties (hors
+            // écritures d'une opération annulée — l'origine comme la
+            // contre-passation portent `operation_tresorerie_id`).
+            $parEcriture = $this->lignes()
                 ->whereIn('el.compte_id', $compteIds)
                 ->whereDate('e.date_ecriture', '>=', $debut)
                 ->whereDate('e.date_ecriture', '<=', $au)
-                ->groupBy('e.date_ecriture')
-                ->selectRaw('e.date_ecriture as jour, SUM(el.debit) as debit, SUM(el.credit) as credit')
+                ->groupBy('e.date_ecriture', 'el.ecriture_id', 'e.operation_tresorerie_id')
+                ->selectRaw('e.date_ecriture as jour, e.operation_tresorerie_id as operation, SUM(el.debit) - SUM(el.credit) as net');
+
+            $neutre = 'o.id IS NOT NULL';
+
+            DB::query()
+                ->fromSub($parEcriture, 'f')
+                // Entreprise répétée : DB::table n'a pas de scope.
+                ->leftJoin('operations_tresorerie as o', fn ($j) => $j
+                    ->on('o.id', '=', 'f.operation')
+                    ->where('o.tenant_id', '=', TenantScope::currentTenantId())
+                    ->where('o.statut', '=', OperationTresorerie::STATUT_ANNULEE))
+                ->groupBy('f.jour')
+                ->selectRaw(
+                    "f.jour, SUM(f.net) as net,
+                    SUM(CASE WHEN {$neutre} THEN 0 WHEN f.net > 0 THEN f.net ELSE 0 END) as entrees,
+                    SUM(CASE WHEN {$neutre} THEN 0 WHEN f.net < 0 THEN -f.net ELSE 0 END) as sorties",
+                )
                 ->get()
-                ->each(function ($ligne) use (&$parJour) {
-                    $parJour[substr((string) $ligne->jour, 0, 10)] = [(float) $ligne->debit, (float) $ligne->credit];
+                ->each(function ($ligne) use (&$netParJour, &$fluxParJour) {
+                    $jour = substr((string) $ligne->jour, 0, 10);
+                    $netParJour[$jour] = (float) $ligne->net;
+                    $fluxParJour[$jour] = [(float) $ligne->entrees, (float) $ligne->sorties];
                 });
         }
 
@@ -161,14 +251,16 @@ class SoldesTresorerieService
         foreach ($periodes as $periode) {
             $entrees = 0.0;
             $sorties = 0.0;
+            $net = 0.0;
 
             for ($jour = $periode['debut']->copy(); $jour->lte($periode['fin']); $jour->addDay()) {
-                [$debit, $credit] = $parJour[$jour->toDateString()] ?? [0.0, 0.0];
-                $entrees += $debit;
-                $sorties += $credit;
+                [$entree, $sortie] = $fluxParJour[$jour->toDateString()] ?? [0.0, 0.0];
+                $entrees += $entree;
+                $sorties += $sortie;
+                $net += $netParJour[$jour->toDateString()] ?? 0.0;
             }
 
-            $solde = round($solde + $entrees - $sorties, 2);
+            $solde = round($solde + $net, 2);
 
             $points[] = [
                 'periode' => $periode['cle'],
@@ -209,6 +301,7 @@ class SoldesTresorerieService
             ->select([
                 'el.id', 'el.ecriture_id', 'el.libelle as libelle_ligne', 'el.debit', 'el.credit', 'el.tiers_id',
                 'e.date_ecriture', 'e.journal', 'e.numero', 'e.libelle', 'e.reference', 'e.document_vente_id',
+                'e.operation_tresorerie_id',
             ])
             ->orderBy('e.date_ecriture', $sens)
             ->orderBy('el.ecriture_id', $sens)
@@ -286,18 +379,28 @@ class SoldesTresorerieService
      * chèques REÇUS pas encore remis, et en chèques ÉMIS qu'aucune banque n'a
      * encore supportés.
      *
-     * Un solde net ne suffit pas : sans banque choisie, un chèque émis
-     * (règlement fournisseur, remboursement d'avoir) est crédité en 5111 —
-     * comportement d'avant ce module, conservé. 5 000 reçus et 3 000 émis
-     * donnaient « 2 000 de chèques reçus », et les 3 000 qui sortiront de la
-     * banque n'apparaissaient nulle part.
+     * Un solde net ne suffit pas : jusqu'au 24/11/2026, un chèque émis sans
+     * banque choisie (règlement fournisseur, remboursement d'avoir) était
+     * crédité en 5111. Depuis, il part sur la banque par défaut
+     * (ComptaService::cleDuMode), mais ces écritures-là ne sont pas réécrites
+     * et restent en 5111 jusqu'à ce que le comptable constate leur débit.
+     * 5 000 reçus et 3 000 émis donnaient « 2 000 de chèques reçus », et les
+     * 3 000 qui sortiront de la banque n'apparaissaient nulle part.
      *
      * Chaque ligne est classée par son écriture :
+     *   - écriture d'une REMISE de chèques (bordereau de la trésorerie) ou de
+     *     son annulation : elle ne touche que les chèques REÇUS — crédit =
+     *     reçus remis, débit = reçus rendus au transit par la contre-passation.
+     *     Sans cette règle, l'annulation (D 5111 / C banque) passait pour le
+     *     débit d'un chèque émis et faisait tomber les « émis » sous zéro ;
+     *   - écriture d'une RECETTE hors facture reçue par chèque (D 5111) ou de
+     *     son annulation : de même, que des chèques REÇUS — débit = reçu,
+     *     crédit = reçu annulé (et non un chèque émis) ;
      *   - à-nouveau de reprise : un solde d'ouverture, débiteur = reçus,
      *     créditeur = émis ;
-     *   - contrepartie en classe 5 (remise en banque, ou débit du chèque émis
-     *     constaté par une OD) : un VIREMENT, qui SOLDE la part concernée —
-     *     crédit = reçus remis, débit = émis débités ;
+     *   - contrepartie en classe 5 (remise saisie à la main, ou débit du
+     *     chèque émis constaté par une OD) : un VIREMENT, qui SOLDE la part
+     *     concernée — crédit = reçus remis, débit = émis débités ;
      *   - sinon (contrepartie client, fournisseur…) : un RÈGLEMENT, débit =
      *     chèque reçu, crédit = chèque émis.
      * reçus − émis redonne exactement le solde du compte.
@@ -306,6 +409,10 @@ class SoldesTresorerieService
      */
     public function transitCheques(int $compteId, string $au): array
     {
+        // Entreprise répétée dans la sous-requête : DB::table n'a pas de scope,
+        // et rien ici ne doit pouvoir lire la pièce d'une autre entreprise.
+        $remise = '(EXISTS (SELECT 1 FROM operations_tresorerie o WHERE o.id = e.operation_tresorerie_id'
+            .' AND o.tenant_id = e.tenant_id AND o.type IN (?, ?)))';
         $virement = '(e.journal <> ? AND EXISTS (SELECT 1 FROM ecriture_lignes t JOIN comptes c ON c.id = t.compte_id'
             .' WHERE t.ecriture_id = el.ecriture_id AND t.id <> el.id AND c.classe = 5))';
 
@@ -313,11 +420,11 @@ class SoldesTresorerieService
             ->where('el.compte_id', $compteId)
             ->whereDate('e.date_ecriture', '<=', $au)
             ->selectRaw(
-                "COALESCE(SUM(CASE WHEN {$virement} THEN 0 ELSE el.debit END), 0) as recus,"
-                ." COALESCE(SUM(CASE WHEN {$virement} THEN el.credit ELSE 0 END), 0) as remis,"
-                ." COALESCE(SUM(CASE WHEN {$virement} THEN 0 ELSE el.credit END), 0) as emis,"
-                ." COALESCE(SUM(CASE WHEN {$virement} THEN el.debit ELSE 0 END), 0) as debites",
-                array_fill(0, 4, Ecriture::JOURNAL_A_NOUVEAUX),
+                "COALESCE(SUM(CASE WHEN {$remise} THEN el.debit WHEN {$virement} THEN 0 ELSE el.debit END), 0) as recus,"
+                ." COALESCE(SUM(CASE WHEN {$remise} THEN el.credit WHEN {$virement} THEN el.credit ELSE 0 END), 0) as remis,"
+                ." COALESCE(SUM(CASE WHEN {$remise} THEN 0 WHEN {$virement} THEN 0 ELSE el.credit END), 0) as emis,"
+                ." COALESCE(SUM(CASE WHEN {$remise} THEN 0 WHEN {$virement} THEN el.debit ELSE 0 END), 0) as debites",
+                array_merge(...array_fill(0, 4, [OperationTresorerie::TYPE_REMISE, OperationTresorerie::TYPE_RECETTE, Ecriture::JOURNAL_A_NOUVEAUX])),
             )
             ->first();
 
@@ -358,9 +465,12 @@ class SoldesTresorerieService
      * Pièce à ouvrir depuis chaque écriture de la page. Une écriture de vente
      * porte document_vente_id ; un règlement fournisseur et le mouvement d'un
      * effet ne portent que leur référence (code de la facture d'achat, de
-     * l'effet), que l'on résout ici — trois requêtes par page, scopées.
+     * l'effet), que l'on résout ici ; une opération de trésorerie (dépense,
+     * virement, remise…) porte operation_tresorerie_id, sur son écriture
+     * d'origine comme sur sa contre-passation — quatre requêtes par page,
+     * scopées.
      *
-     * @return array<int, array{type: string, id: int, code: string, nature: string}>
+     * @return array<int, array{type: string, id: int, code: string, nature: string, annulee?: bool}>
      */
     private function piecesLiees($lignes): array
     {
@@ -369,7 +479,12 @@ class SoldesTresorerieService
             ->get(['id', 'code', 'type'])
             ->keyBy('id');
 
-        $references = $lignes->whereNull('document_vente_id')->pluck('reference')->filter()->unique()->values();
+        $operations = OperationTresorerie::query()
+            ->whereIn('id', $lignes->pluck('operation_tresorerie_id')->filter()->unique())
+            ->get(['id', 'code', 'type', 'statut'])
+            ->keyBy('id');
+
+        $references = $lignes->whereNull('document_vente_id')->whereNull('operation_tresorerie_id')->pluck('reference')->filter()->unique()->values();
         $achats = $references->isEmpty() ? collect() : DocumentAchat::withTrashed()
             ->whereIn('code', $references)->get(['id', 'code', 'type'])->keyBy('code');
         $effets = $references->isEmpty() ? collect() : Effet::query()
@@ -382,6 +497,14 @@ class SoldesTresorerieService
 
             if ($ligne->document_vente_id !== null && ($vente = $ventes->get((int) $ligne->document_vente_id))) {
                 $piece = ['type' => 'vente', 'id' => $vente->id, 'code' => $vente->code, 'nature' => $vente->type];
+            } elseif ($ligne->operation_tresorerie_id !== null && ($operation = $operations->get((int) $ligne->operation_tresorerie_id))) {
+                $piece = [
+                    'type' => 'operation',
+                    'id' => $operation->id,
+                    'code' => $operation->code,
+                    'nature' => $operation->type,
+                    'annulee' => $operation->estAnnulee(),
+                ];
             } elseif ($ligne->reference !== null && ($achat = $achats->get($ligne->reference))) {
                 $piece = ['type' => 'achat', 'id' => $achat->id, 'code' => $achat->code, 'nature' => $achat->type];
             } elseif ($ligne->reference !== null && ($effet = $effets->get($ligne->reference))) {

@@ -14,8 +14,8 @@ use Illuminate\Support\Carbon;
  *
  * Tout le reste de la classe 5 est rendu À CÔTÉ (`hors_comptes`), jamais
  * mêlé aux totaux : 5111 « Chèques à encaisser » (chèques reçus pas encore
- * remis, et chèques émis sans banque choisie, décomposés) et tout compte de
- * trésorerie du plan qui n'a pas de fiche.
+ * remis, et chèques émis sans banque choisie avant le 24/11/2026, décomposés)
+ * et tout compte de trésorerie du plan qui n'a pas de fiche.
  * `total_classe_5` permet alors de retrouver le net de trésorerie du bilan.
  */
 class PositionTresorerieService

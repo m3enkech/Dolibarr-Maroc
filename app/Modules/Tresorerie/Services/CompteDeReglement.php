@@ -19,10 +19,11 @@ use Illuminate\Validation\ValidationException;
  *   - virement, carte, autre      → banque ;
  *   - effet (LCN à l'échéance)    → banque : une traite est domiciliée ;
  *   - chèque ÉMIS (fournisseur, remboursement d'avoir) → banque : il est tiré
- *     sur un compte bancaire ;
+ *     sur un compte bancaire — sans choix, la banque par défaut (cleParDefaut) ;
  *   - chèque REÇU d'un client     → aucun : il transite par 5111 « Chèques à
  *     encaisser » jusqu'à sa remise, et c'est à la remise qu'on choisit la
- *     banque. Le poser d'emblée en banque court-circuiterait ce circuit.
+ *     banque (RemisesChequesService). Le poser d'emblée en banque
+ *     court-circuiterait ce circuit.
  */
 class CompteDeReglement
 {
@@ -53,14 +54,14 @@ class CompteDeReglement
     }
 
     /**
-     * Où va un règlement de ce mode SANS compte choisi : la clé de mapping
-     * (« banque », « caisse » ou « cheques »). L'écran en a besoin pour
-     * présélectionner ce que le serveur fera vraiment : un chèque émis sans
-     * choix part sur 5111, pas sur la banque par défaut.
+     * Où va un règlement de ce mode et de ce sens SANS compte choisi : la clé
+     * de mapping (« banque », « caisse » ou « cheques »). L'écran en a besoin
+     * pour présélectionner ce que le serveur fera vraiment : un chèque reçu
+     * attend en 5111, un chèque émis part sur la banque par défaut.
      */
-    public static function cleParDefaut(string $mode): string
+    public static function cleParDefaut(string $mode, string $sens = self::ENCAISSEMENT): string
     {
-        return $mode === self::MODE_EFFET ? 'banque' : ComptaService::cleDuMode($mode);
+        return $mode === self::MODE_EFFET ? 'banque' : ComptaService::cleDuMode($mode, $sens);
     }
 
     /**

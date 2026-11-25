@@ -284,6 +284,44 @@ class TresoreriePositionTest extends TestCase
             ->assertOk()->assertJsonPath('data.points.89.solde', '0.00');
     }
 
+    public function test_les_flux_de_la_courbe_ignorent_les_virements_internes_et_les_annulations(): void
+    {
+        $a = $this->entreprise('Atlas', 'a@atlas.ma');
+        $banque = $this->principale($a['token'], 'banque');
+        $caisse = $this->principale($a['token'], 'caisse');
+        $this->ecriture($a['token'], $this->jour(4), ['5141' => 10000], ['1111' => 10000], 'Apport');
+        $loyer = $this->withToken($a['token'])->postJson('/api/v1/tresorerie/operations', [
+            'type' => 'depense', 'date' => $this->jour(2), 'montant' => 300, 'mode' => 'virement', 'categorie' => 'loyer',
+        ])->assertCreated()->json('data');
+        $this->withToken($a['token'])->postJson('/api/v1/tresorerie/virements', [
+            'compte_source_id' => $banque['id'], 'compte_destination_id' => $caisse['id'], 'montant' => 2000, 'date' => $this->jour(1),
+        ])->assertCreated();
+        $this->withToken($a['token'])->postJson("/api/v1/tresorerie/operations/{$loyer['id']}/annuler", ['date' => $this->jour(0)])->assertOk();
+
+        $points = fn (string $url) => collect($this->withToken($a['token'])->getJson($url)->assertOk()->json('data.points'))
+            ->keyBy('periode')
+            ->map(fn ($p) => [$p['entrees'], $p['sorties'], $p['solde']]);
+
+        // Banques et caisses ensemble : le virement ne fait rien entrer ni
+        // sortir ; le loyer annulé non plus — mais le solde, lui, a bien
+        // manqué de 300 entre la dépense et son annulation.
+        $global = $points('/api/v1/tresorerie/evolution?pas=jour');
+        $this->assertSame(['10000.00', '0.00', '10000.00'], $global[$this->jour(4)]);
+        $this->assertSame(['0.00', '0.00', '9700.00'], $global[$this->jour(2)]);
+        $this->assertSame(['0.00', '0.00', '9700.00'], $global[$this->jour(1)]);
+        $this->assertSame(['0.00', '0.00', '10000.00'], $global[$this->jour(0)]);
+
+        // La banque seule voit le virement sortir.
+        $seule = $points("/api/v1/tresorerie/comptes/{$banque['id']}/evolution?pas=jour");
+        $this->assertSame(['0.00', '2000.00', '7700.00'], $seule[$this->jour(1)]);
+        $this->assertSame(['0.00', '0.00', '8000.00'], $seule[$this->jour(0)]);
+
+        // Par mois : 10 000 entrés, rien de sorti, le solde au centime.
+        $mois = $points('/api/v1/tresorerie/evolution?pas=mois');
+        $this->assertSame('10000.00', $mois->last()[2]);
+        $this->assertSame('0.00', $mois->last()[1]);
+    }
+
     public function test_sans_n_plus_1_series_et_position_a_nombre_de_requetes_constant(): void
     {
         $a = $this->entreprise('Atlas', 'a@atlas.ma');
@@ -378,9 +416,10 @@ class TresoreriePositionTest extends TestCase
         // Chèque client reçu : D 5111 5 000.
         $facture = $this->pieceVente($a['token'], $this->client($a['token']), 'facture', 5000);
         $this->withToken($a['token'])->postJson("/api/v1/ventes/documents/{$facture['id']}/paiements", ['montant' => 5000, 'mode' => 'cheque', 'date_paiement' => $this->jour(2)])->assertOk();
-        // Chèque fournisseur émis SANS banque : C 5111 3 000 (comportement d'avant, conservé).
-        $achat = $this->factureAchat($a['token'], $this->fournisseur($a['token']), 2500);
-        $this->withToken($a['token'])->postJson("/api/v1/achats/documents/{$achat['id']}/paiements", ['montant' => 3000, 'mode' => 'cheque', 'date_paiement' => $this->jour(2)])->assertOk();
+        // Chèque fournisseur émis SANS banque AVANT le 24/11/2026 : C 5111
+        // 3 000. Ces écritures-là ne sont pas réécrites ; un règlement d'après
+        // irait en banque (TresorerieReglementsTest), on rejoue donc l'ancienne.
+        $this->ecriture($a['token'], $this->jour(2), ['4411' => 3000], ['5111' => 3000], 'Chèque fournisseur (ancien)');
         // Remise de 1 000 de chèques reçus, puis débit constaté de 500 du chèque émis.
         $this->ecriture($a['token'], $this->jour(0), ['5141' => 1000], ['5111' => 1000], 'Remise');
         $this->ecriture($a['token'], $this->jour(0), ['5111' => 500], ['5141' => 500], 'Chèque débité');

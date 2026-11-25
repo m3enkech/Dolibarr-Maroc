@@ -10,6 +10,7 @@ use App\Modules\Compta\Models\Immobilisation;
 use App\Modules\Compta\Services\ComptaService;
 use App\Modules\Effets\Models\Effet;
 use App\Modules\Tresorerie\Models\CompteTresorerie;
+use App\Modules\Tresorerie\Models\OperationTresorerie;
 use App\Modules\Ventes\Models\Paiement;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -431,7 +432,12 @@ class ComptesTresorerieService
             || BankStatement::where('compte_id', $tresorerie->compte_id)->exists()
             || Paiement::where('compte_tresorerie_id', $tresorerie->id)->exists()
             || PaiementFournisseur::where('compte_tresorerie_id', $tresorerie->id)->exists()
-            || Effet::where('compte_tresorerie_id', $tresorerie->id)->exists();
+            || Effet::where('compte_tresorerie_id', $tresorerie->id)->exists()
+            // Une opération (même annulée) garde sa trésorerie : la clé
+            // étrangère refuserait la suppression, autant le dire.
+            || OperationTresorerie::where(fn ($q) => $q
+                ->where('compte_tresorerie_id', $tresorerie->id)
+                ->orWhere('compte_tresorerie_destination_id', $tresorerie->id))->exists();
     }
 
     private function compteLibre(Compte $compte): bool
