@@ -1,16 +1,20 @@
 <?php
 
+use App\Modules\Tresorerie\EcheancierCharges;
+use App\Modules\Tresorerie\Http\Controllers\ChargesRecurrentesController;
 use App\Modules\Tresorerie\Http\Controllers\ComptesTresorerieController;
 use App\Modules\Tresorerie\Http\Controllers\OperationsTresorerieController;
 use App\Modules\Tresorerie\Http\Controllers\OuvertureTresorerieController;
 use App\Modules\Tresorerie\Http\Controllers\PositionTresorerieController;
+use App\Modules\Tresorerie\Http\Controllers\PrevisionnelController;
 use Illuminate\Support\Facades\Route;
 
-// Sous `permission:compta` (posé par le provider) : lecture pour la position
-// et les mouvements, écriture pour la gestion des comptes et les opérations.
+// Sous `permission:compta` (posé par le provider) : lecture pour la position,
+// les mouvements et le prévisionnel, écriture pour la gestion des comptes, les
+// opérations, les charges récurrentes et les réglages.
 // Les identifiants sont numériques : `comptes/choix` (routes-reglement.php)
 // ne peut pas être pris pour un compte, ni `operations/categories` pour une
-// opération.
+// opération, ni `charges/echeances` pour une charge.
 Route::prefix('tresorerie')->group(function () {
     Route::get('position', [PositionTresorerieController::class, 'position']);
     Route::get('evolution', [PositionTresorerieController::class, 'evolutionGlobale']);
@@ -41,4 +45,27 @@ Route::prefix('tresorerie')->group(function () {
     Route::post('remises', [OperationsTresorerieController::class, 'remise']);
     // Constat, sans écriture, de chèques déjà sortis de 5111 à la main.
     Route::post('remises/hors-bordereau', [OperationsTresorerieController::class, 'horsBordereau']);
+
+    // Prévisionnel sur 13 semaines, détail d'une case, réglages.
+    Route::get('previsionnel', [PrevisionnelController::class, 'previsionnel']);
+    Route::get('previsionnel/detail', [PrevisionnelController::class, 'detail']);
+    Route::get('parametres', [PrevisionnelController::class, 'parametres']);
+    Route::put('parametres', [PrevisionnelController::class, 'modifierParametres']);
+
+    // Charges et recettes récurrentes ; leurs échéances, calculées, se paient
+    // ou s'ignorent par leur période (« 2026-12 », « 2026-T4 », « 2026-W48 »…).
+    Route::get('charges', [ChargesRecurrentesController::class, 'index']);
+    Route::post('charges', [ChargesRecurrentesController::class, 'store']);
+    Route::get('charges/echeances', [ChargesRecurrentesController::class, 'echeances']);
+    Route::get('charges/{charge}', [ChargesRecurrentesController::class, 'show'])->whereNumber('charge');
+    Route::put('charges/{charge}', [ChargesRecurrentesController::class, 'update'])->whereNumber('charge');
+    Route::delete('charges/{charge}', [ChargesRecurrentesController::class, 'destroy'])->whereNumber('charge');
+    Route::post('charges/{charge}/suspendre', [ChargesRecurrentesController::class, 'suspendre'])->whereNumber('charge');
+    Route::post('charges/{charge}/reprendre', [ChargesRecurrentesController::class, 'reprendre'])->whereNumber('charge');
+    Route::post('charges/{charge}/echeances/{periode}/payer', [ChargesRecurrentesController::class, 'payer'])
+        ->whereNumber('charge')->where('periode', EcheancierCharges::MOTIF_PERIODE);
+    Route::post('charges/{charge}/echeances/{periode}/ignorer', [ChargesRecurrentesController::class, 'ignorer'])
+        ->whereNumber('charge')->where('periode', EcheancierCharges::MOTIF_PERIODE);
+    Route::delete('charges/{charge}/echeances/{periode}/ignorer', [ChargesRecurrentesController::class, 'annulerIgnorance'])
+        ->whereNumber('charge')->where('periode', EcheancierCharges::MOTIF_PERIODE);
 });

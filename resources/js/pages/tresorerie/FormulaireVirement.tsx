@@ -12,7 +12,7 @@ import {
     NATURES_VIREMENT,
     natureVirement,
 } from '@/pages/tresorerie/commun';
-import { OptionsComptes, parDefaut, useComptesTresorerie } from '@/pages/tresorerie/FormulaireOperation';
+import { OptionsComptes, parDefaut, useComptesTresorerie } from '@/pages/tresorerie/SaisieOperation';
 import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
 import type { CompteTresorerie, OperationTresorerieDetail, TypeTresorerie } from '@/types';
 

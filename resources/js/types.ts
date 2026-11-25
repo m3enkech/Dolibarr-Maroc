@@ -889,6 +889,8 @@ export interface DashboardData {
         factures_echues?: { count: number; montant: number };
         devis_attente?: { count: number };
         stock_sous_seuil?: { count: number };
+        /** Première des 13 semaines dont le solde prévu passe sous le seuil ; absente sans la compta. */
+        decouvert_prevu?: { semaine: number; debut: string; solde: string; seuil: string } | null;
     };
 }
 
@@ -1241,6 +1243,12 @@ export interface OperationTresorerie {
     remise: { id: number; code: string } | null;
     /** Recette reçue par chèque : sortie de 5111 par une écriture manuelle. */
     remis_hors_bordereau: boolean;
+    /** Dépense ou recette qui a payé l'échéance d'une charge récurrente (gardé après annulation). */
+    charge_recurrente: { id: number; libelle: string; type: 'depense' | 'recette' } | null;
+    /** La période payée : « 2026-12 », « 2026-T4 », « 2026-W48 »… */
+    periode: string | null;
+    /** Calculé par le serveur pour toute la page : « Annuler » n'est proposé que s'il est vrai. */
+    annulable: boolean;
     ecriture: EcritureResume | null;
     annulation: {
         date: string | null;
@@ -1283,7 +1291,6 @@ export interface LigneEcritureOperation {
 
 /** Le détail : l'opération, ses écritures, les chèques d'une remise, ce qui empêche de l'annuler. */
 export interface OperationTresorerieDetail extends OperationTresorerie {
-    annulable: boolean;
     raison_non_annulable: string | null;
     ecritures: (EcritureResume & {
         role: 'origine' | 'annulation';
@@ -1333,4 +1340,208 @@ export interface ContexteOuvertureTresorerie {
     date_max: string;
     /** Non null : une reprise de balance a déjà ouvert ce compte, la saisie sera refusée. */
     reprise_de_balance: { numero: string; date: string } | null;
+}
+
+/* Prévisionnel et charges récurrentes (lot 3) ----------------------- */
+
+export type RubriqueEncaissement = 'clients' | 'effets' | 'cheques' | 'recurrentes' | 'comptabilise';
+export type RubriqueDecaissement = 'fournisseurs' | 'effets' | 'cheques' | 'charges' | 'tva' | 'comptabilise';
+export type SensPrevisionnel = 'encaissements' | 'decaissements';
+
+/** Une colonne du prévisionnel : chaque rubrique et leur total, en chaînes « 1234.56 ». */
+export interface FluxPrevisionnel {
+    encaissements: Record<RubriqueEncaissement | 'total', string>;
+    decaissements: Record<RubriqueDecaissement | 'total', string>;
+}
+
+/** Une semaine, du lundi au dimanche ; la première contient aujourd'hui. */
+export interface SemainePrevisionnel extends FluxPrevisionnel {
+    numero: number;
+    debut: string;
+    fin: string;
+    solde_debut: string;
+    solde_fin: string;
+}
+
+export interface RetardRubrique {
+    montant: string;
+    nombre: number;
+}
+
+export interface ParametresPrevisionnel {
+    /** Négatif admis : une autorisation de découvert. */
+    seuil_alerte: string;
+    tva_previsionnel: boolean;
+    tva_periodicite: 'mensuelle' | 'trimestrielle';
+}
+
+export interface PeriodeTva {
+    /** « 2026-11 » ou « 2026-T4 ». */
+    periode: string;
+    libelle: string;
+    debut: string;
+    fin: string;
+    echeance: string;
+    close: boolean;
+    collectee: string;
+    deductible: string;
+    net: string;
+    credit_impute: string;
+    a_payer: string;
+    payee: boolean;
+    en_retard: boolean;
+}
+
+/** GET /tresorerie/previsionnel */
+export interface Previsionnel {
+    aujourdhui: string;
+    parametres: ParametresPrevisionnel & { retards_clients: 'exclure' | 'inclure' };
+    depart: { date: string; banques: string; caisses: string; solde: string };
+    semaines: SemainePrevisionnel[];
+    /** Pour information, HORS solde : charges récurrentes et TVA n'y sont pas projetées. */
+    au_dela: FluxPrevisionnel & { debut: string };
+    en_retard: {
+        /** inclus : comptées en semaine 1 (les créances seulement sur demande). */
+        encaissements: Record<'clients' | 'effets' | 'recurrentes', RetardRubrique> & { total: string; inclus: boolean };
+        decaissements: Record<'fournisseurs' | 'effets' | 'charges' | 'tva', RetardRubrique> & { total: string; inclus: boolean };
+    };
+    /** La première semaine dont le solde de fin passe STRICTEMENT sous le seuil. */
+    alerte: { semaine: number; debut: string; fin: string; solde_fin: string; seuil: string } | null;
+    tva: {
+        actif: boolean;
+        estimation: true;
+        periodicite: 'mensuelle' | 'trimestrielle';
+        methode: string;
+        dernier_paiement: string | null;
+        credit_reporte: string;
+        periodes: PeriodeTva[];
+    };
+    informations: {
+        avoirs_non_imputes: RetardRubrique;
+        retards_charges_depuis: string;
+    };
+}
+
+export type TypeLignePrevisionnel =
+    | 'facture_vente'
+    | 'facture_achat'
+    | 'effet_a_recevoir'
+    | 'effet_a_payer'
+    | 'cheque_recu'
+    | 'transit_5111'
+    | 'cheques_emis_5111'
+    | 'echeance_charge'
+    | 'tva'
+    | 'ecriture'
+    /** Solde d'ouverture d'un tiers repris sans facture (fiche du tiers) : ce qu'il en reste dû. */
+    | 'solde_ouverture';
+
+export type LienPrevisionnel =
+    | { type: 'vente' | 'achat' | 'effet' | 'operation' | 'ecriture' | 'tiers'; id: number }
+    | { type: 'charge'; id: number; periode: string };
+
+/** Une ligne du détail d'une case : une pièce, une échéance ou une écriture. */
+export interface LignePrevisionnel {
+    rubrique: string;
+    type: TypeLignePrevisionnel;
+    id: number | null;
+    code: string | null;
+    libelle: string | null;
+    tiers: { id: number; code: string | null; name: string } | null;
+    /** Factures : comment le reste attendu se calcule. */
+    calcul?: { total_ttc: string; regle: string; effets: string; avoirs_imputes: string };
+    estimation?: boolean;
+    lien: LienPrevisionnel | null;
+    echeance_origine: string | null;
+    date_prevue: string;
+    en_retard: boolean;
+    /** Peut être négatif (ajustement du transit 5111). */
+    montant: string;
+}
+
+/** GET /tresorerie/previsionnel/detail */
+export interface DetailPrevisionnel {
+    semaine: { numero: number; debut: string; fin: string } | 'en_retard' | 'au_dela';
+    rubrique: string;
+    total: string;
+    lignes: LignePrevisionnel[];
+}
+
+export type PeriodiciteCharge = 'hebdomadaire' | 'mensuelle' | 'trimestrielle' | 'semestrielle' | 'annuelle';
+export type EtatEcheance = 'a_venir' | 'en_retard' | 'payee' | 'ignoree';
+
+/** Une échéance calculée d'une charge récurrente (jamais stockée). */
+export interface EcheanceCharge {
+    charge: {
+        id: number;
+        libelle: string;
+        type: 'depense' | 'recette';
+        categorie: string | null;
+        mode: string;
+        statut: 'active' | 'suspendue';
+        tiers: { id: number; code: string | null; name: string } | null;
+    };
+    /** « 2026-12 », « 2026-T4 », « 2026-S2 », « 2026 », « 2026-W48 ». */
+    periode: string;
+    /** « novembre 2026 », « 4e trimestre 2026 »… */
+    libelle_periode: string;
+    date: string;
+    montant_prevu: string;
+    etat: EtatEcheance;
+    operation: { id: number; code: string; date: string; montant: string } | null;
+    ignoree: { motif: string | null; par: { id: number; name: string } | null; le: string | null } | null;
+}
+
+export interface EcheancierCharges {
+    du: string;
+    au: string;
+    data: EcheanceCharge[];
+    totaux: Record<EtatEcheance, RetardRubrique>;
+}
+
+/** Une charge (ou recette) récurrente et son résumé. */
+export interface ChargeRecurrente {
+    id: number;
+    type: 'depense' | 'recette';
+    libelle: string;
+    categorie: string | null;
+    /** null : celui de la catégorie, résolu au paiement. */
+    compte_contrepartie: { id: number; code: string; label: string } | null;
+    /** Le TTC prévu. */
+    montant: string;
+    taux_tva: number | null;
+    /** null : le compte par défaut du mode, résolu au paiement. */
+    compte_tresorerie: CompteTresorerieResume | null;
+    mode: string;
+    tiers: { id: number; code: string | null; name: string } | null;
+    periodicite: PeriodiciteCharge;
+    /** 1-31 ; 1-7 en hebdomadaire (1 = lundi). */
+    jour_echeance: number;
+    date_debut: string;
+    date_fin: string | null;
+    /** Sa date de fin est passée. */
+    terminee: boolean;
+    statut: 'active' | 'suspendue';
+    suspensions: { du: string; au: string | null }[];
+    notes: string | null;
+    cree_par: { id: number; name: string } | null;
+    created_at: string | null;
+    prochaine_echeance: EcheanceCharge | null;
+    en_retard: RetardRubrique;
+    /** Paiements VALIDES. */
+    nombre_paiements: number;
+    supprimable: boolean;
+    /** Nature et périodicité figées : un paiement (même annulé) ou une échéance ignorée. */
+    structure_figee: boolean;
+}
+
+/** GET /tresorerie/charges/{id} */
+export interface ChargeRecurrenteDetail extends ChargeRecurrente {
+    echeancier: EcheancierCharges;
+}
+
+/** POST …/echeances/{periode}/payer */
+export interface PaiementEcheance {
+    data: OperationTresorerieDetail;
+    echeance: EcheanceCharge;
 }

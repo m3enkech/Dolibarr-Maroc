@@ -19,7 +19,7 @@ use Illuminate\Validation\Rule;
  * Opérations de trésorerie : liste, détail, saisie (dépense, recette,
  * virement, remise de chèques) et annulation. Le contrôleur ne fait que
  * valider la forme et présenter : chaque règle de gestion vit dans un
- * service, que le planificateur du lot 3 appellera aussi.
+ * service, que le paiement d'une échéance de charge récurrente appelle aussi.
  *
  * Sous `permission:compta` (posé par le provider) : GET en lecture, le reste
  * en écriture.
@@ -32,6 +32,7 @@ class OperationsTresorerieController extends Controller
     {
         $filtres = $request->validate([
             'compte_tresorerie_id' => ['nullable', 'integer'],
+            'charge_recurrente_id' => ['nullable', 'integer'],
             // Un type, ou plusieurs séparés par des virgules (« depense,recette »).
             'type' => ['nullable', 'string', 'max:60', 'regex:/^(depense|recette|virement|remise|ouverture)(,(depense|recette|virement|remise|ouverture))*$/'],
             'statut' => ['nullable', Rule::in([OperationTresorerie::STATUT_VALIDE, OperationTresorerie::STATUT_ANNULEE])],
@@ -49,7 +50,8 @@ class OperationsTresorerieController extends Controller
         $page = $this->operations->liste($filtres, (int) ($filtres['page'] ?? 1), (int) ($filtres['per_page'] ?? 30));
 
         return response()->json([
-            'data' => collect($page->items())->map(fn (OperationTresorerie $op) => $this->operations->presenter($op))->values(),
+            // Avec `annulable`, calculé pour toute la page en quelques requêtes.
+            'data' => $this->operations->presenterListe($page->getCollection()),
             'meta' => [
                 'current_page' => $page->currentPage(),
                 'last_page' => $page->lastPage(),

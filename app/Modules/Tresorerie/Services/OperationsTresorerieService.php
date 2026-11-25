@@ -14,9 +14,11 @@ use App\Modules\Tresorerie\Models\CompteTresorerie;
 use App\Modules\Tresorerie\Models\OperationTresorerie;
 use App\Modules\Ventes\Models\Paiement;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -27,8 +29,9 @@ use Illuminate\Validation\ValidationException;
  * RemisesChequesService, OuvertureTresorerieService) ne font que construire
  * leurs lignes et leurs contrôles, puis appellent `enregistrer()`.
  *
- * Aucune logique ici ne dépend d'une requête HTTP : le planificateur des
- * charges récurrentes (lot 3) appellera les mêmes méthodes, sans auteur.
+ * Aucune logique ici ne dépend d'une requête HTTP : le paiement d'une
+ * échéance de charge récurrente (ChargesRecurrentesService) passe par les
+ * mêmes méthodes.
  *
  * LES DEUX ÉCRITURES D'UNE OPÉRATION portent `operation_tresorerie_id` :
  * l'origine (`ecriture_id`) et, si elle est annulée, sa contre-passation
@@ -53,6 +56,7 @@ class OperationsTresorerieService
         'auteur:id,name',
         'annulePar:id,name',
         'remise:id,code',
+        'chargeRecurrente:id,libelle,type',
     ];
 
     public function __construct(
@@ -66,8 +70,14 @@ class OperationsTresorerieService
      * Crée la pièce, numérotée dans la série de son type et de son année, et
      * son écriture, liées dans les deux sens — tout ou rien.
      *
+     * `$liens` : colonnes hors `fillable` posées par un service, à
+     * l'insertion même — le lien à l'échéance d'une charge récurrente
+     * (`charge_recurrente_id`, `periode`, `echeance_valide`), dont l'index
+     * unique doit refuser le doublon AVANT toute écriture.
+     *
      * @param  array<string, mixed>  $attributs  colonnes de la pièce (date_operation comprise)
      * @param  list<array<string, mixed>>  $lignes  format de ComptaService::ecrire
+     * @param  array<string, mixed>  $liens
      */
     public function enregistrer(
         string $type,
@@ -76,11 +86,12 @@ class OperationsTresorerieService
         string $libelleEcriture,
         array $lignes,
         ?int $auteurId = null,
+        array $liens = [],
     ): OperationTresorerie {
         $date = (string) $attributs['date_operation'];
         $this->exigerExerciceOuvert($date, 'date');
 
-        return DB::transaction(function () use ($type, $attributs, $journal, $libelleEcriture, $lignes, $auteurId, $date) {
+        return DB::transaction(function () use ($type, $attributs, $journal, $libelleEcriture, $lignes, $auteurId, $date, $liens) {
             $operation = new OperationTresorerie([
                 ...$attributs,
                 'type' => $type,
@@ -88,7 +99,7 @@ class OperationsTresorerieService
                 'code' => $this->sequences->next(OperationTresorerie::PREFIXES[$type], (int) substr($date, 0, 4)),
                 'user_id' => $auteurId,
             ]);
-            $operation->forceFill(['statut' => OperationTresorerie::STATUT_VALIDE])->save();
+            $operation->forceFill([...$liens, 'statut' => OperationTresorerie::STATUT_VALIDE])->save();
 
             // ComptaService garde la partie double, le verrou des exercices
             // clôturés et la numérotation : la trésorerie n'écrit que par lui.
@@ -188,6 +199,9 @@ class OperationsTresorerieService
 
             $operation->forceFill([
                 'statut' => OperationTresorerie::STATUT_ANNULEE,
+                // L'échéance de charge récurrente qu'elle payait redevient due :
+                // l'index unique ne compte que les paiements valides.
+                'echeance_valide' => null,
                 'ecriture_annulation_id' => $contre->id,
                 'date_annulation' => $date,
                 'motif_annulation' => isset($data['motif']) && $data['motif'] !== '' ? mb_substr((string) $data['motif'], 0, 255) : null,
@@ -200,6 +214,57 @@ class OperationsTresorerieService
 
     /** Pourquoi cette opération ne s'annule pas (encore), ou null si elle le peut. */
     public function raisonNonAnnulable(OperationTresorerie $operation): ?string
+    {
+        return $this->raisonsNonAnnulables(new EloquentCollection([$operation]))[$operation->id];
+    }
+
+    /**
+     * La même règle pour toute une page de la liste (`annulable` de chaque
+     * ligne, pour que l'écran ne propose « Annuler » que si c'est possible) :
+     * quatre requêtes quel que soit le nombre d'opérations — l'exercice
+     * clôturé, les lignes de leurs écritures, celles pointées sur un relevé
+     * et leur relevé. Une seule règle, que la liste, le détail et
+     * l'annulation lisent tous.
+     *
+     * @return array<int, ?string> raison indexée par id d'opération
+     */
+    public function raisonsNonAnnulables(EloquentCollection $operations): array
+    {
+        if ($operations->isEmpty()) {
+            return [];
+        }
+
+        $operations->loadMissing(['ecriture:id,numero,journal,date_ecriture', 'remise:id,code']);
+        $derniereCloture = Exercice::max('annee');
+
+        // Les écritures d'origine sont celles des opérations de l'entreprise
+        // (modèle scopé) : leurs lignes n'ont pas de tenant_id, mais un
+        // identifiant d'écriture ne désigne que celle-ci.
+        $origines = $operations->pluck('ecriture_id')->filter()->unique()->values();
+        $lignes = $origines->isEmpty() ? collect() : EcritureLigne::whereIn('ecriture_id', $origines)->get(['id', 'ecriture_id', 'lettrage']);
+        $pointees = $lignes->isEmpty() ? collect() : BankStatementLine::whereIn('ecriture_ligne_id', $lignes->pluck('id'))
+            ->with('statement:id,libelle')
+            ->orderBy('id')
+            ->get(['id', 'bank_statement_id', 'ecriture_ligne_id']);
+        $ecritureDeLaLigne = $lignes->pluck('ecriture_id', 'id');
+        $pointeeParEcriture = [];
+
+        foreach ($pointees as $pointee) {
+            $pointeeParEcriture[(int) $ecritureDeLaLigne[$pointee->ecriture_ligne_id]] ??= $pointee;
+        }
+
+        $lettreeParEcriture = $lignes->whereNotNull('lettrage')->sortBy('id')->unique('ecriture_id')->keyBy('ecriture_id');
+
+        return $operations->mapWithKeys(fn (OperationTresorerie $operation) => [
+            $operation->id => $this->raison($operation, $derniereCloture, $pointeeParEcriture, $lettreeParEcriture),
+        ])->all();
+    }
+
+    /**
+     * @param  array<int, BankStatementLine>  $pointeeParEcriture
+     * @param  Collection<int, EcritureLigne>  $lettreeParEcriture
+     */
+    private function raison(OperationTresorerie $operation, mixed $derniereCloture, array $pointeeParEcriture, Collection $lettreeParEcriture): ?string
     {
         if ($operation->estAnnulee()) {
             return 'Cette opération est déjà annulée.';
@@ -224,22 +289,18 @@ class OperationsTresorerieService
         }
 
         $annee = (int) $origine->date_ecriture->format('Y');
-        $derniereCloture = Exercice::max('annee');
 
         if ($derniereCloture !== null && $annee <= (int) $derniereCloture) {
             return "L'opération appartient à l'exercice {$annee}, clôturé : elle ne s'annule plus. "
                 .'Corrigez-la par une écriture d\'opérations diverses dans l\'exercice ouvert.';
         }
 
-        $lignes = EcritureLigne::where('ecriture_id', $origine->id)->get(['id', 'lettrage']);
-        $pointee = BankStatementLine::whereIn('ecriture_ligne_id', $lignes->pluck('id'))->with('statement:id,libelle')->first();
-
-        if ($pointee !== null) {
+        if (($pointee = $pointeeParEcriture[$origine->id] ?? null) !== null) {
             return "Son écriture {$origine->numero} est pointée sur le relevé « {$pointee->statement?->libelle} » : "
                 .'dépointez-la d\'abord dans le rapprochement bancaire.';
         }
 
-        if (($lettrage = $lignes->whereNotNull('lettrage')->first()) !== null) {
+        if (($lettrage = $lettreeParEcriture->get($origine->id)) !== null) {
             return "Une ligne de son écriture {$origine->numero} est lettrée ({$lettrage->lettrage}) : délettrez-la d'abord.";
         }
 
@@ -249,7 +310,7 @@ class OperationsTresorerieService
     /**
      * Liste paginée, la plus récente d'abord.
      *
-     * @param  array{compte_tresorerie_id?: int|null, type?: string|list<string>|null, statut?: string|null, du?: string|null, au?: string|null, q?: string|null}  $filtres
+     * @param  array{compte_tresorerie_id?: int|null, charge_recurrente_id?: int|null, type?: string|list<string>|null, statut?: string|null, du?: string|null, au?: string|null, q?: string|null}  $filtres
      */
     public function liste(array $filtres, int $page = 1, int $parPage = 30): LengthAwarePaginator
     {
@@ -315,6 +376,8 @@ class OperationsTresorerieService
                 ->where('compte_tresorerie_id', $compte)
                 ->orWhere('compte_tresorerie_destination_id', $compte)))
             ->when($types, fn ($q) => $q->whereIn('type', $types))
+            // Les paiements d'une charge récurrente (son historique).
+            ->when($filtres['charge_recurrente_id'] ?? null, fn ($q, $charge) => $q->where('charge_recurrente_id', $charge))
             ->when($filtres['statut'] ?? null, fn ($q, $statut) => $q->where('statut', $statut))
             ->when($filtres['du'] ?? null, fn ($q, $du) => $q->whereDate('date_operation', '>=', $du))
             ->when($filtres['au'] ?? null, fn ($q, $au) => $q->whereDate('date_operation', '<=', $au))
@@ -322,6 +385,22 @@ class OperationsTresorerieService
                 ->whereLike('code', "%{$recherche}%")
                 ->orWhereLike('libelle', "%{$recherche}%")
                 ->orWhereLike('reference', "%{$recherche}%")));
+    }
+
+    /**
+     * Une page de la liste : chaque pièce et `annulable`, calculé pour toute
+     * la page d'un coup (raisonsNonAnnulables), sans requête par ligne.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function presenterListe(EloquentCollection $operations): array
+    {
+        $raisons = $this->raisonsNonAnnulables($operations);
+
+        return $operations
+            ->map(fn (OperationTresorerie $op) => $this->presenter($op) + ['annulable' => ($raisons[$op->id] ?? null) === null])
+            ->values()
+            ->all();
     }
 
     /**
@@ -381,6 +460,14 @@ class OperationsTresorerieService
             // constatée hors bordereau.
             'remise' => $op->remise === null ? null : ['id' => $op->remise->id, 'code' => $op->remise->code],
             'remis_hors_bordereau' => $op->remis_hors_bordereau_at !== null,
+            // Dépense ou recette qui a payé l'échéance d'une charge récurrente
+            // (gardé après annulation : l'échéance est alors de nouveau due).
+            'charge_recurrente' => $op->chargeRecurrente === null ? null : [
+                'id' => $op->chargeRecurrente->id,
+                'libelle' => $op->chargeRecurrente->libelle,
+                'type' => $op->chargeRecurrente->type,
+            ],
+            'periode' => $op->periode,
             'ecriture' => $ecriture($op->ecriture),
             'annulation' => $op->estAnnulee() ? [
                 'date' => $op->date_annulation?->format('Y-m-d'),
@@ -558,10 +645,10 @@ class OperationsTresorerieService
 
         if ($montant > $disponible + self::EPSILON) {
             $this->refuser($champ, sprintf(
-                'La caisse « %s » ne porte que %s MAD à partir du %s : une caisse ne peut pas être créditrice. '
+                'La caisse « %s » ne porte que %s à partir du %s : une caisse ne peut pas être créditrice. '
                 .'Saisissez d\'abord son solde d\'ouverture, ou un retrait d\'espèces de la banque.',
                 $caisse->libelle,
-                SoldesTresorerieService::montant(max(0.0, $disponible)),
+                SoldesTresorerieService::lisible(max(0.0, $disponible)),
                 Carbon::parse($date)->format('d/m/Y'),
             ));
         }

@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
+import ChargesRecurrentes from '@/pages/tresorerie/ChargesRecurrentes';
 import { dateFr, EN_FRANCAIS, signe, TYPES_OPERATION, TYPES_TRESORERIE } from '@/pages/tresorerie/commun';
 import DetailOperation from '@/pages/tresorerie/DetailOperation';
 import FormulaireCompte from '@/pages/tresorerie/FormulaireCompte';
@@ -14,6 +15,7 @@ import FormulaireVirement from '@/pages/tresorerie/FormulaireVirement';
 import GraphiqueSolde from '@/pages/tresorerie/GraphiqueSolde';
 import JournalOperations, { type FiltresOperations } from '@/pages/tresorerie/JournalOperations';
 import MouvementsCompte from '@/pages/tresorerie/MouvementsCompte';
+import Previsionnel from '@/pages/tresorerie/Previsionnel';
 import type {
     CompteTresorerie,
     LignePosition,
@@ -46,9 +48,21 @@ const PARAMS_JOURNAL: Record<keyof FiltresOperations, string> = {
     page: 'op_page',
 };
 
+/** Les trois vues de la page ; la position est celle sans paramètre `vue`. */
+const VUES = [
+    ['position', 'Position'],
+    ['previsionnel', 'Prévisionnel'],
+    ['charges', 'Charges récurrentes'],
+] as const;
+type Vue = (typeof VUES)[number][0];
+
 /**
  * Trésorerie : la position de chaque banque et caisse, son évolution, ses
- * mouvements.
+ * mouvements ; le PRÉVISIONNEL sur 13 semaines ; les CHARGES RÉCURRENTES et
+ * leurs échéances à payer. Trois vues d'une même page, choisies par l'URL
+ * (`?vue=previsionnel`, `?vue=charges`) : des LIENS, pas des onglets ARIA — on
+ * change d'adresse, un lien copié ou le tableau de bord y mènent directement
+ * (guide « tabs » : pas de tablist pour une navigation).
  *
  * Écran resté en FRANÇAIS, comme la comptabilité dont il lit le grand livre
  * (décision de l'utilisateur : comptabilité, facturation et documents ne se
@@ -89,6 +103,12 @@ export default function TresoreriePage() {
     const du = params.get('du') ?? '';
     const au = params.get('au') ?? '';
     const operationId = Number(params.get('operation')) || null;
+    const vueDemandee = params.get('vue');
+    const vue: Vue = vueDemandee === 'previsionnel' || vueDemandee === 'charges' ? vueDemandee : 'position';
+    // La fiche d'une charge récurrente (vue des charges) ; les créances en
+    // retard comptées dans le prévisionnel (vue du prévisionnel).
+    const chargeId = Number(params.get('charge')) || null;
+    const retards = params.get('retards') === 'inclure' ? 'inclure' : 'exclure';
     const statutJournal = params.get('op_statut');
     const filtresJournal: FiltresOperations = {
         compte: Number(params.get('op_compte')) || null,
@@ -127,6 +147,9 @@ export default function TresoreriePage() {
         setConfirmerAnnulation(null);
         remplacer({ operation: null });
     };
+
+    /** La fiche d'une charge récurrente, dans la vue des charges (depuis le détail d'une case du prévisionnel aussi). */
+    const lienCharge = (id: number) => avec({ vue: 'charges', charge: id, operation: null });
 
     /** Un filtre du journal changé : retour à sa page 1, sauf changement de page. */
     const filtrerJournal = (changes: Partial<Record<keyof FiltresOperations, string | number | null>>) => {
@@ -244,6 +267,29 @@ export default function TresoreriePage() {
                 )}
             </div>
 
+            {/* Les vues : des liens (l'adresse change), la vue en cours dite par
+                aria-current et marquée d'un trait, pas seulement d'une couleur. */}
+            <nav aria-label="Vues de la trésorerie" className="border-b border-slate-200">
+                {/* Défile seul sur un écran étroit, sans élargir la page. */}
+                <ul className="flex gap-1 overflow-x-auto">
+                    {VUES.map(([cle, texte]) => (
+                        <li key={cle} className="shrink-0">
+                            <Link
+                                to={avec({ vue: cle === 'position' ? null : cle, charge: null, operation: null })}
+                                aria-current={vue === cle ? 'page' : undefined}
+                                className={`block border-b-2 px-3 py-2 text-sm font-medium transition ${
+                                    vue === cle
+                                        ? 'border-emerald-600 text-emerald-700'
+                                        : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                                }`}
+                            >
+                                {texte}
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            </nav>
+
             {/* Toujours présente ET affichée : une région d'état n'annonce que ce
                 qui change en elle, pas ce qui apparaît avec elle. Vide, elle ne
                 prend aucune place (pas de marge à elle). */}
@@ -266,7 +312,27 @@ export default function TresoreriePage() {
                 )}
             </div>
 
-            {position.isError ? (
+            {vue === 'previsionnel' && (
+                <Previsionnel
+                    retards={retards}
+                    onRetards={(choix) => remplacer({ retards: choix === 'inclure' ? choix : null })}
+                    gestion={gestion}
+                    lienOperation={lienOperation}
+                    lienCharge={lienCharge}
+                />
+            )}
+
+            {vue === 'charges' && (
+                <ChargesRecurrentes
+                    gestion={gestion}
+                    chargeId={chargeId}
+                    lienCharge={lienCharge}
+                    fermerCharge={() => remplacer({ charge: null, operation: null })}
+                    lienOperation={lienOperation}
+                />
+            )}
+
+            {vue !== 'position' ? null : position.isError ? (
                 <div className="flex flex-wrap items-center gap-3 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
                     La position de trésorerie n'a pas pu être chargée.
                     <button type="button" onClick={() => position.refetch()} className="font-medium underline">
@@ -485,6 +551,7 @@ export default function TresoreriePage() {
                             gestion={gestion}
                             onFiltres={filtrerJournal}
                             lienOperation={lienOperation}
+                            lienCharge={lienCharge}
                             onAnnuler={(id) => {
                                 setConfirmerAnnulation(id);
                                 remplacer({ operation: id });
@@ -545,13 +612,20 @@ export default function TresoreriePage() {
                     id={operationId}
                     confirmerDAbord={confirmerAnnulation === operationId}
                     lienOperation={lienOperation}
+                    lienCharge={lienCharge}
                     onFermer={fermerOperation}
                     // Annulée depuis le journal, la ligne perd son bouton
                     // « Annuler » (l'ouvreur) : le focus revient sur la pièce de
                     // la ligne, ou sur le titre du journal si un filtre l'a ôtée.
+                    // Ouverte depuis la fiche d'une charge (un paiement annulé
+                    // y redevient « à payer », son lien disparaît) : le focus
+                    // reste dans ce panneau, toujours ouvert dessous.
                     retourFocus={() =>
                         document.querySelector<HTMLElement>(`[data-journal-operation="${operationId}"]`) ??
-                        document.getElementById('tresorerie-operations')
+                        [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].pop() ??
+                        document.getElementById(
+                            vue === 'previsionnel' ? 'tresorerie-previsionnel' : vue === 'charges' ? 'tresorerie-echeances' : 'tresorerie-operations',
+                        )
                     }
                 />
             )}

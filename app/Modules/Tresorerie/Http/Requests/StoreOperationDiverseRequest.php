@@ -11,8 +11,8 @@ use Illuminate\Validation\Rule;
 /**
  * Dépense ou recette hors facture : la FORME de la saisie. Les règles de
  * gestion (compte de l'entreprise, contrepartie admise, TVA possible…) sont
- * dans OperationsDiversesService, que le planificateur des charges
- * récurrentes appellera sans passer par ici. Les identifiants ne sont que des
+ * dans OperationsDiversesService, que le paiement d'une échéance de charge
+ * récurrente appelle sans passer par ici. Les identifiants ne sont que des
  * entiers à ce stade : leur existence se vérifie par le modèle scopé
  * (Rule::exists contournerait l'entreprise).
  */

@@ -4,7 +4,7 @@ import Surcouche from '@/components/Surcouche';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import { aujourdHui, centimesVersMontant, cleCheque, dateFr, EN_FRANCAIS, invaliderOperations, lireCentimes } from '@/pages/tresorerie/commun';
-import { OptionsComptes, parDefaut, useComptesTresorerie } from '@/pages/tresorerie/FormulaireOperation';
+import { OptionsComptes, parDefaut, useComptesTresorerie } from '@/pages/tresorerie/SaisieOperation';
 import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
 import type { ChequesARemettre, OperationTresorerieDetail } from '@/types';
 

@@ -9,6 +9,7 @@ use App\Modules\Compta\Services\ComptaService;
 use App\Modules\Compta\Services\EtatsSyntheseService;
 use App\Modules\Stock\Models\Stock;
 use App\Modules\Tresorerie\Services\PositionTresorerieService;
+use App\Modules\Tresorerie\Services\PrevisionnelService;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Models\DocumentVenteLigne;
 use App\Modules\Ventes\Models\Paiement;
@@ -31,6 +32,7 @@ class DashboardService
         private readonly EtatsSyntheseService $etats,
         private readonly ComptaService $compta,
         private readonly PositionTresorerieService $tresorerie,
+        private readonly PrevisionnelService $previsionnel,
     ) {}
 
     public function pour(User $user): array
@@ -80,6 +82,12 @@ class DashboardService
                 'echu' => round((float) $creances['totaux']['total'] - (float) $creances['totaux']['t0_30'], 2),
             ];
             $kpis['dettes'] = ['total' => (float) $dettes['totaux']['total']];
+
+            // Première semaine des 13 à venir dont le solde prévu passe sous
+            // le seuil d'alerte (null : aucune). Gardée quelques minutes par
+            // entreprise : le prévisionnel n'est pas recalculé à chaque
+            // affichage (PrevisionnelService::alerteDuTableauDeBord).
+            $alertes['decouvert_prevu'] = $this->previsionnel->alerteDuTableauDeBord();
         }
 
         if ($peutStock) {

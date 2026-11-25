@@ -142,7 +142,7 @@ class RemisesChequesService
                 if ($recu->format('Y-m-d') > $date) {
                     $this->operations->refuser('date', sprintf(
                         'Le chèque %s a été reçu le %s : la remise ne peut pas le précéder.',
-                        $cheque->reference ?: "de {$cheque->montant} MAD",
+                        $cheque->reference ?: 'de '.SoldesTresorerieService::lisible((float) $cheque->montant),
                         $recu->format('d/m/Y'),
                     ));
                 }
@@ -262,10 +262,10 @@ class RemisesChequesService
 
             if ($montant > $nonCouverts + self::EPSILON) {
                 $this->operations->refuser('paiement_ids', sprintf(
-                    'Ces chèques (%s MAD) dépassent ce que 5111 ne porte plus (%s MAD) : '
+                    'Ces chèques (%s) dépassent ce que 5111 ne porte plus (%s) : '
                     .'le transit couvre encore une partie d\'entre eux, ils sont donc toujours à remettre.',
-                    SoldesTresorerieService::montant($montant),
-                    SoldesTresorerieService::montant($nonCouverts),
+                    SoldesTresorerieService::lisible($montant),
+                    SoldesTresorerieService::lisible($nonCouverts),
                 ));
             }
 
@@ -428,9 +428,9 @@ class RemisesChequesService
 
         if ($nonCouverts >= self::EPSILON) {
             $this->operations->refuser('paiement_ids', sprintf(
-                'Des chèques en attente (%s MAD) ne sont plus en 5111 : ils ont été remis par une écriture manuelle. '
+                'Des chèques en attente (%s) ne sont plus en 5111 : ils ont été remis par une écriture manuelle. '
                 .'Indiquez d\'abord lesquels (« Déjà remis hors bordereau »), sinon un chèque déjà en banque serait remis une seconde fois.',
-                SoldesTresorerieService::montant($nonCouverts),
+                SoldesTresorerieService::lisible($nonCouverts),
             ));
         }
     }
@@ -449,10 +449,10 @@ class RemisesChequesService
 
             if ($pieces + $historique > $recus + self::EPSILON) {
                 $this->operations->refuser('paiement_ids', sprintf(
-                    'Ce bordereau (%s MAD) dépasse les chèques reçus encore en 5111 %s (%s MAD).',
-                    SoldesTresorerieService::montant($pieces + $historique),
+                    'Ce bordereau (%s) dépasse les chèques reçus encore en 5111 %s (%s).',
+                    SoldesTresorerieService::lisible($pieces + $historique),
                     $quand,
-                    SoldesTresorerieService::montant($recus),
+                    SoldesTresorerieService::lisible($recus),
                 ));
             }
 
@@ -462,8 +462,8 @@ class RemisesChequesService
 
                 if ($historique > $libre + self::EPSILON) {
                     $this->operations->refuser('montant_hors_pieces', sprintf(
-                        'Le solde historique de 5111 non rattaché à un chèque est de %s MAD %s.',
-                        SoldesTresorerieService::montant($libre),
+                        'Le solde historique de 5111 non rattaché à un chèque est de %s %s.',
+                        SoldesTresorerieService::lisible($libre),
                         $quand,
                     ));
                 }

@@ -14,6 +14,7 @@
     "Ce fournisseur est introuvable.": "هذا المورد غير موجود.",
     "Ce paiement ne concerne pas ce document.": "هذا الأداء لا يخص هذه الوثيقة.",
     "Ce tiers a des pièces ou des écritures : désactivez-le plutôt.": "لهذا الزبون أو المورد وثائق أو قيود محاسبية: قم بتعطيله بدلًا من حذفه.",
+    "Ce tiers est désigné sur une charge ou une recette récurrente de la trésorerie : désactivez-le plutôt.": "هذا الزبون أو المورد مُعيَّن في مصروف أو مدخول متكرر بالخزينة: قم بتعطيله بدلًا من حذفه.",
     "Ce tiers n'est pas client : son solde d'ouverture se saisit au compte fournisseur.": "هذا الطرف ليس زبونا: يُسجَّل رصيده الافتتاحي في حساب المورد.",
     "Ce tiers n'est pas fournisseur : son solde d'ouverture se saisit au compte client.": "هذا الطرف ليس موردا: يُسجَّل رصيده الافتتاحي في حساب الزبون.",
     "Ce tiers n'est pas fournisseur.": "هذا الطرف ليس موردا.",

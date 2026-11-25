@@ -5,7 +5,8 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
 import { dateFr } from '@/pages/tresorerie/commun';
-import FormulaireOperation, { useComptesTresorerie } from '@/pages/tresorerie/FormulaireOperation';
+import FormulaireOperation from '@/pages/tresorerie/FormulaireOperation';
+import { useComptesTresorerie } from '@/pages/tresorerie/SaisieOperation';
 import type { OperationTresorerieDetail } from '@/types';
 
 interface CompteRapprochable {

@@ -13,6 +13,7 @@ import {
     EN_FRANCAIS,
     estChequeEnTransit,
     invaliderOperations,
+    libellePeriode,
     MODES_OPERATION,
     NATURES_VIREMENT,
     TYPES_OPERATION,
@@ -52,6 +53,7 @@ export default function DetailOperation({
     id,
     confirmerDAbord = false,
     lienOperation,
+    lienCharge,
     onFermer,
     onAnnulee,
     retourFocus,
@@ -61,6 +63,8 @@ export default function DetailOperation({
     confirmerDAbord?: boolean;
     /** Le lien vers une autre opération (le bordereau qui porte un chèque aujourd'hui). */
     lienOperation: (id: number) => string;
+    /** La fiche de la charge récurrente dont cette dépense (ou recette) a payé une échéance. */
+    lienCharge?: (id: number) => string;
     onFermer: () => void;
     onAnnulee?: (operation: OperationTresorerieDetail) => void;
     /** Repère où rendre le focus si l'ouvreur a disparu (voir Surcouche). */
@@ -258,6 +262,20 @@ export default function DetailOperation({
                             )}
                             {op.mode && op.type !== 'ouverture' && <Ligne terme="Mode">{MODES_OPERATION[op.mode] ?? op.mode}</Ligne>}
                             {op.tiers && <Ligne terme="Tiers">{lienTiers(op.tiers)}</Ligne>}
+                            {op.charge_recurrente && (
+                                <Ligne terme={op.charge_recurrente.type === 'recette' ? 'Recette récurrente' : 'Charge récurrente'}>
+                                    {lienCharge ? (
+                                        <Link to={lienCharge(op.charge_recurrente.id)} className="text-emerald-700 hover:underline">
+                                            {op.charge_recurrente.libelle}
+                                        </Link>
+                                    ) : (
+                                        op.charge_recurrente.libelle
+                                    )}
+                                    {op.periode && <span className="block text-xs text-slate-500">échéance : {libellePeriode(op.periode)}</span>}
+                                    {/* Annulée, l'opération ne paie plus rien : l'échéance est de nouveau due. */}
+                                    {op.statut === 'annulee' && <span className="block text-xs text-amber-700">échéance de nouveau due</span>}
+                                </Ligne>
+                            )}
                             {op.reference && <Ligne terme="Référence">{op.reference}</Ligne>}
                             {op.type === 'remise' && (
                                 <Ligne terme="Chèques">
@@ -324,6 +342,12 @@ export default function DetailOperation({
                                                 {op.ecriture?.numero} reste au grand livre ; les deux s'annulent dans les soldes.
                                             </p>
                                             {op.type === 'remise' && <p>Les chèques du bordereau redeviennent à remettre (compte 5111).</p>}
+                                            {op.charge_recurrente && (
+                                                <p>
+                                                    L'échéance qu'elle payait — « {op.charge_recurrente.libelle} »
+                                                    {op.periode ? `, ${libellePeriode(op.periode)}` : ''} — redevient due.
+                                                </p>
+                                            )}
                                             {op.type === 'ouverture' && <p>Un solde d'ouverture se contre-passe à sa propre date, le {dateFr(op.date)}.</p>}
                                         </div>
 

@@ -19,6 +19,7 @@ use App\Modules\Tiers\Services\ExportTiersService;
 use App\Modules\Tiers\Services\ReleveService;
 use App\Modules\Tiers\Services\TiersService;
 use App\Modules\Tiers\Services\VueEnsembleService;
+use App\Modules\Tresorerie\Models\ChargeRecurrente;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Models\DocumentVenteLigne;
 use App\Modules\Ventes\Models\Paiement;
@@ -515,6 +516,17 @@ class TiersController extends Controller
         if ($this->aDesTraces($tiers)) {
             return response()->json([
                 'message' => __('Ce tiers a des pièces ou des écritures : désactivez-le plutôt.'),
+            ], 422);
+        }
+
+        // Une charge ou une recette récurrente qui le désigne, pas encore
+        // payée, ne laisse aucune trace au grand livre ; mais mis à la
+        // corbeille, il rendait ses échéances impayables (le paiement relit
+        // le tiers hors corbeille) sans que rien ne le dise. Désactivé, il
+        // reste payable.
+        if (ChargeRecurrente::where('tiers_id', $tiers->id)->exists()) {
+            return response()->json([
+                'message' => __('Ce tiers est désigné sur une charge ou une recette récurrente de la trésorerie : désactivez-le plutôt.'),
             ], 422);
         }
 

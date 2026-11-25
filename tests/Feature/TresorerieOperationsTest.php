@@ -222,7 +222,8 @@ class TresorerieOperationsTest extends TestCase
         // Caisse vide : ni dépense en espèces, ni versement en banque.
         $especes(300, 3)->assertUnprocessable()->assertJsonValidationErrors('montant');
         $verser(2000, 3)->assertUnprocessable()->assertJsonValidationErrors('montant');
-        $this->assertStringContainsString('ne porte que 0.00 MAD', $especes(1, 3)->json('errors.montant.0'));
+        // Le montant du message s'écrit à la française (espaces insécables).
+        $this->assertStringContainsString("ne porte que 0,00\u{00A0}MAD", $especes(1, 3)->json('errors.montant.0'));
 
         // 1 000 entrés il y a 10 jours, 700 sortis il y a 2 jours.
         $this->operation($a['token'], ['type' => 'recette', 'montant' => 1000, 'mode' => 'especes', 'categorie' => 'apport_associe', 'date' => $this->jour(10)])->assertCreated();

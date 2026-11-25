@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
 import type { DashboardData, DashboardKpi } from '@/types';
 import { useT } from '@/lib/langue';
+import { dateFr } from '@/pages/tresorerie/commun';
 
 /** Carte KPI avec valeur et, optionnellement, la variation vs mois précédent. */
 function KpiCard({
@@ -163,19 +164,33 @@ export default function Dashboard() {
     }
 
     const k = data.kpis;
+    // Le prévisionnel de trésorerie : la première des 13 semaines dont le
+    // solde prévu passe sous le seuil d'alerte (donnée seulement à qui lit la
+    // compta). En tête : c'est la seule alerte qui annonce un manque d'argent.
+    const decouvert = data.alertes.decouvert_prevu;
     const alertes = [
+        decouvert
+            ? {
+                  to: '/tresorerie?vue=previsionnel',
+                  label:
+                      parseFloat(decouvert.solde) < 0
+                          ? t('Découvert prévu la semaine du {date}', { date: dateFr(decouvert.debut) })
+                          : t('Trésorerie sous le seuil la semaine du {date}', { date: dateFr(decouvert.debut) }),
+                  value: t('Solde prévu : {solde} (seuil {seuil})', { solde: formatMAD(decouvert.solde), seuil: formatMAD(decouvert.seuil) }),
+              }
+            : null,
         data.alertes.factures_echues && data.alertes.factures_echues.count > 0
             ? {
                   to: '/relances',
-                  label: 'Factures échues impayées',
+                  label: t('Factures échues impayées'),
                   value: `${data.alertes.factures_echues.count} · ${formatMAD(data.alertes.factures_echues.montant)}`,
               }
             : null,
         data.alertes.stock_sous_seuil && data.alertes.stock_sous_seuil.count > 0
-            ? { to: '/stock', label: 'Produits sous le seuil de stock', value: `${data.alertes.stock_sous_seuil.count}` }
+            ? { to: '/stock', label: t('Produits sous le seuil de stock'), value: `${data.alertes.stock_sous_seuil.count}` }
             : null,
         data.alertes.devis_attente && data.alertes.devis_attente.count > 0
-            ? { to: '/ventes', label: 'Devis en attente de réponse', value: `${data.alertes.devis_attente.count}` }
+            ? { to: '/ventes', label: t('Devis en attente de réponse'), value: `${data.alertes.devis_attente.count}` }
             : null,
     ].filter(Boolean) as { to: string; label: string; value: string }[];
 
@@ -232,11 +247,11 @@ export default function Dashboard() {
                             to={a.to}
                             className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 p-4 transition hover:bg-amber-100"
                         >
-                            <div>
-                                <div className="text-sm font-medium text-amber-900">{t(a.label)}</div>
+                            <div className="min-w-0">
+                                <div className="text-sm font-medium text-amber-900">{a.label}</div>
                                 <div className="mt-0.5 text-lg font-semibold text-amber-700">{a.value}</div>
                             </div>
-                            <span className="text-amber-500" aria-hidden>→</span>
+                            <span className="text-amber-500 rtl:rotate-180" aria-hidden>→</span>
                         </Link>
                     ))}
                 </div>

@@ -100,8 +100,9 @@ class OperationsDiversesService
 
     /**
      * Enregistre une dépense ou une recette : tous les contrôles sont ici, et
-     * non dans la requête HTTP, pour que le planificateur des charges
-     * récurrentes (lot 3) n'ait qu'à appeler cette méthode.
+     * non dans la requête HTTP, pour que le paiement d'une échéance de charge
+     * récurrente (ChargesRecurrentesService::payer) n'ait qu'à appeler cette
+     * méthode.
      *
      * @param  array{
      *     type: string, date: string, montant: float|int|string, mode: string,
@@ -109,25 +110,19 @@ class OperationsDiversesService
      *     compte_contrepartie_id?: int|string|null, categorie?: string|null,
      *     tiers_id?: int|string|null, libelle?: string|null, reference?: string|null,
      * }  $data
+     * @param  array<string, mixed>  $liens  colonnes posées à l'insertion
+     *                                       (OperationsTresorerieService::enregistrer) :
+     *                                       l'échéance de charge récurrente payée
      */
-    public function enregistrer(array $data, ?int $auteurId = null): OperationTresorerie
+    public function enregistrer(array $data, ?int $auteurId = null, array $liens = []): OperationTresorerie
     {
-        $type = $data['type'] ?? null;
-
-        if (! isset(self::LIBELLES_TYPES[$type])) {
-            $this->operations->refuser('type', 'Le type doit être « depense » ou « recette ».');
-        }
-
+        $type = $this->type($data['type'] ?? null);
         $date = $this->operations->date($data['date'] ?? null, 'date');
         $montant = $this->operations->montant($data['montant'] ?? null, 'montant');
-        $categorie = $this->categorie($data['categorie'] ?? null, $type);
-        $contrepartie = $this->contrepartie($data['compte_contrepartie_id'] ?? null, $categorie);
-        $mode = $this->mode($data['mode'] ?? null);
-        $tresorerie = self::estChequeRecu($type, $mode)
-            ? $this->sansCompteDeTresorerie($data['compte_tresorerie_id'] ?? null)
-            : $this->compteDeTresorerie($data['compte_tresorerie_id'] ?? null, $mode);
-        $taux = $this->taux($data['taux_tva'] ?? null, $type, $contrepartie);
-        $tiers = $this->tiers($data['tiers_id'] ?? null);
+        [
+            'categorie' => $categorie, 'contrepartie' => $contrepartie, 'mode' => $mode,
+            'tresorerie' => $tresorerie, 'taux' => $taux, 'tiers' => $tiers,
+        ] = $this->verifierParametres($data);
 
         [$ht, $tva] = self::ventiler($montant, $taux);
 
@@ -171,14 +166,49 @@ class OperationsDiversesService
         // Avant le contrôle de la caisse : une date close l'emporte sur un solde.
         $this->operations->exigerExerciceOuvert($date, 'date');
 
-        return DB::transaction(function () use ($type, $date, $montant, $tresorerie, $attributs, $libelleEcriture, $lignes, $auteurId) {
+        return DB::transaction(function () use ($type, $date, $montant, $tresorerie, $attributs, $libelleEcriture, $lignes, $auteurId, $liens) {
             // Dans la transaction : la caisse est verrouillée jusqu'à l'écriture.
             if ($type === OperationTresorerie::TYPE_DEPENSE && $tresorerie !== null) {
                 $this->operations->exigerCaisseCouverte($tresorerie, $date, $montant, 'montant');
             }
 
-            return $this->operations->enregistrer($type, $attributs, Ecriture::JOURNAL_TRESORERIE, $libelleEcriture, $lignes, $auteurId);
+            return $this->operations->enregistrer($type, $attributs, Ecriture::JOURNAL_TRESORERIE, $libelleEcriture, $lignes, $auteurId, $liens);
         });
+    }
+
+    /**
+     * Les règles d'une dépense ou d'une recette qui ne tiennent ni à sa date
+     * ni à son montant : type, catégorie, contrepartie admise, mode, compte de
+     * trésorerie, TVA possible, tiers de l'entreprise. Publique pour les
+     * charges récurrentes (ChargesRecurrentesService), qui valident leur
+     * modèle avec EXACTEMENT ces règles : une charge enregistrée ne doit pas
+     * se révéler impayable à sa première échéance.
+     *
+     * Sans compte de trésorerie désigné, `tresorerie` est celui par défaut
+     * du mode (null pour une recette par chèque, qui attend en 5111).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{type: string, categorie: ?array, contrepartie: Compte, mode: string, tresorerie: ?CompteTresorerie, taux: ?float, tiers: ?Tiers}
+     */
+    public function verifierParametres(array $data): array
+    {
+        $type = $this->type($data['type'] ?? null);
+        $categorie = $this->categorie($data['categorie'] ?? null, $type);
+        $contrepartie = $this->contrepartie($data['compte_contrepartie_id'] ?? null, $categorie);
+        $mode = $this->mode($data['mode'] ?? null);
+        $tresorerie = self::estChequeRecu($type, $mode)
+            ? $this->sansCompteDeTresorerie($data['compte_tresorerie_id'] ?? null)
+            : $this->compteDeTresorerie($data['compte_tresorerie_id'] ?? null, $mode);
+
+        return [
+            'type' => $type,
+            'categorie' => $categorie,
+            'contrepartie' => $contrepartie,
+            'mode' => $mode,
+            'tresorerie' => $tresorerie,
+            'taux' => $this->taux($data['taux_tva'] ?? null, $type, $contrepartie),
+            'tiers' => $this->tiers($data['tiers_id'] ?? null),
+        ];
     }
 
     /**
@@ -201,6 +231,15 @@ class OperationsDiversesService
     }
 
     /* ------------------------------------------------------------------ */
+
+    private function type(mixed $type): string
+    {
+        if (! is_string($type) || ! isset(self::LIBELLES_TYPES[$type])) {
+            $this->operations->refuser('type', 'Le type doit être « depense » ou « recette ».');
+        }
+
+        return $type;
+    }
 
     /** @return array{cle: string, label: string, type: string, code: string, taux_tva: ?int}|null */
     private function categorie(mixed $cle, string $type): ?array

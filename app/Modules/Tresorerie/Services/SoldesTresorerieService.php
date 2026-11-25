@@ -434,6 +434,20 @@ class SoldesTresorerieService
         ];
     }
 
+    /**
+     * Un montant tel qu'un MESSAGE le dit à l'utilisateur : « 3 600,00 MAD »,
+     * à la française, espaces insécables (le montant ne se coupe pas en fin
+     * de ligne), et non le « 3600.00 » de l'API. Le seul format des montants
+     * dans les messages d'erreur de la trésorerie : l'écran les affiche tels
+     * quels, sans pouvoir les reformater.
+     */
+    public static function lisible(float $valeur): string
+    {
+        $arrondi = round($valeur, 2);
+
+        return number_format($arrondi == 0 ? 0.0 : $arrondi, 2, ',', "\u{00A0}")."\u{00A0}MAD";
+    }
+
     public static function montant(float $valeur): string
     {
         // round() d'abord : number_format d'un -0.004 afficherait « -0.00 ».

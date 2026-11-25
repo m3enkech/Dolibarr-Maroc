@@ -5,7 +5,7 @@ import Pagination from '@/components/Pagination';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import { useDebounce } from '@/lib/useDebounce';
-import { dateFr, EN_FRANCAIS, estChequeEnTransit, TYPES_OPERATION } from '@/pages/tresorerie/commun';
+import { dateFr, EN_FRANCAIS, estChequeEnTransit, libellePeriode, TYPES_OPERATION } from '@/pages/tresorerie/commun';
 import type { CompteTresorerie, ListeOperationsTresorerie, OperationTresorerie, TypeOperation } from '@/types';
 
 const PAR_PAGE = 30;
@@ -81,6 +81,7 @@ export default function JournalOperations({
     gestion,
     onFiltres,
     lienOperation,
+    lienCharge,
     onAnnuler,
 }: {
     filtres: FiltresOperations;
@@ -89,6 +90,8 @@ export default function JournalOperations({
     /** Change quelques filtres ; la page revient à 1 sauf si elle est donnée. */
     onFiltres: (changes: Partial<Record<keyof FiltresOperations, string | number | null>>) => void;
     lienOperation: (id: number) => string;
+    /** La fiche de la charge récurrente dont une dépense a payé l'échéance. */
+    lienCharge: (id: number) => string;
     onAnnuler: (id: number) => void;
 }) {
     const ids = useId();
@@ -326,6 +329,14 @@ export default function JournalOperations({
                                             <td className="min-w-48 max-w-80 px-3 py-2 text-slate-800">
                                                 <span className={annulee ? 'line-through decoration-slate-300' : undefined}>{op.libelle ?? '—'}</span>
                                                 {op.tiers && <div className="text-xs text-slate-500">{op.tiers.name}</div>}
+                                                {op.charge_recurrente && (
+                                                    <div className="text-xs text-slate-500">
+                                                        Échéance{op.periode ? ` ${libellePeriode(op.periode)}` : ''} ·{' '}
+                                                        <Link to={lienCharge(op.charge_recurrente.id)} className="text-emerald-700 hover:underline">
+                                                            {op.charge_recurrente.libelle}
+                                                        </Link>
+                                                    </div>
+                                                )}
                                             </td>
                                             {/* Positionnée : le « vers » lu (sr-only) reste dans la région défilante. */}
                                             <td className="relative min-w-32 px-3 py-2 text-slate-600">
@@ -364,7 +375,10 @@ export default function JournalOperations({
                                             </td>
                                             {gestion && (
                                                 <td className="whitespace-nowrap px-4 py-2 text-end">
-                                                    {!annulee && (
+                                                    {/* Seulement si le serveur l'accepterait (`annulable`, calculé
+                                                        pour toute la page) : pointée, lettrée ou d'un exercice
+                                                        clôturé, la raison se lit dans le détail de la pièce. */}
+                                                    {op.annulable && (
                                                         <button
                                                             type="button"
                                                             onClick={() => onAnnuler(op.id)}

@@ -9,6 +9,7 @@ use App\Modules\Compta\Models\Compte;
 use App\Modules\Compta\Models\Immobilisation;
 use App\Modules\Compta\Services\ComptaService;
 use App\Modules\Effets\Models\Effet;
+use App\Modules\Tresorerie\Models\ChargeRecurrente;
 use App\Modules\Tresorerie\Models\CompteTresorerie;
 use App\Modules\Tresorerie\Models\OperationTresorerie;
 use App\Modules\Ventes\Models\Paiement;
@@ -263,6 +264,17 @@ class ComptesTresorerieService
 
             if ($this->aDesMouvements($tresorerie)) {
                 $this->refuser('compte', 'Ce compte a des mouvements : désactivez-le plutôt.');
+            }
+
+            // Désigné sur une charge récurrente, sans mouvement encore : la clé
+            // étrangère refuserait la suppression (une erreur 500). Le dire, et
+            // laisser l'utilisateur choisir le compte qui le remplace — le
+            // ramener d'office au « défaut du mode » changerait la banque de
+            // ses prochains loyers sans qu'il le sache.
+            $charge = ChargeRecurrente::where('compte_tresorerie_id', $tresorerie->id)->orderBy('libelle')->first(['id', 'libelle']);
+
+            if ($charge !== null) {
+                $this->refuser('compte', "Ce compte est celui de la charge récurrente « {$charge->libelle} » : désignez-lui un autre compte, ou désactivez celui-ci plutôt.");
             }
 
             if ($tresorerie->actif) {

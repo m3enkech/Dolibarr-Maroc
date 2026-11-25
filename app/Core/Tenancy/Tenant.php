@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 #[Fillable([
     'name', 'slug', 'plan', 'extra_seats', 'suspended_at', 'settings',
@@ -35,6 +36,29 @@ class Tenant extends Model
             'current_period_end' => 'date',
             'subscription_started_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Modifie les réglages (`settings`) sous le verrou de la ligne, sur leur
+     * version RELUE en base — le seul chemin d'écriture de `settings`.
+     *
+     * Un seul JSON, que plusieurs écrans enregistrent : modules, identité de
+     * la société, réglages de la trésorerie. Écrit depuis la copie chargée en
+     * début de requête (par SetTenantContext), l'un effaçait sans un mot ce
+     * que l'autre venait d'enregistrer — le seuil d'alerte revenait à
+     * l'ancien. Le verrou ne protège que si TOUS les écrivains le prennent.
+     *
+     * @param  callable(array<string, mixed>, self): array<string, mixed>  $modifier  reçoit les réglages frais, rend les nouveaux
+     * @param  array<string, mixed>  $colonnes  d'autres colonnes écrites du même coup (la raison sociale)
+     */
+    public static function modifierReglages(int $id, callable $modifier, array $colonnes = []): self
+    {
+        return DB::transaction(function () use ($id, $modifier, $colonnes) {
+            $entreprise = static::whereKey($id)->lockForUpdate()->firstOrFail();
+            $entreprise->update([...$colonnes, 'settings' => $modifier($entreprise->settings ?? [], $entreprise)]);
+
+            return $entreprise;
+        });
     }
 
     public function isSuspended(): bool

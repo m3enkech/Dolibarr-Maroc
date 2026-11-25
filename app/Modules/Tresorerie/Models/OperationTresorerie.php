@@ -21,8 +21,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * (`ecriture_annulation_id`), jamais une suppression.
  *
  * `statut`, `ecriture_*`, `annule_par_id`, `remise_id`, `remis_hors_bordereau_at`
- * hors `fillable` : seuls les services de la trésorerie les posent
- * (forceFill, update ciblé), jamais une saisie.
+ * et le lien à une charge récurrente (`charge_recurrente_id`, `periode`,
+ * `echeance_valide`) hors `fillable` : seuls les services de la trésorerie
+ * les posent (forceFill, update ciblé), jamais une saisie.
  */
 #[Fillable([
     'code', 'type', 'date_operation',
@@ -139,6 +140,17 @@ class OperationTresorerie extends Model
     public function recettesRemises(): HasMany
     {
         return $this->hasMany(self::class, 'remise_id');
+    }
+
+    /**
+     * Dépense ou recette qui a payé une échéance d'une charge récurrente
+     * (`periode`). Annulée, elle garde le lien — l'échéance redevient due
+     * parce que `echeance_valide` est remis à NULL, pas parce que le lien
+     * disparaît.
+     */
+    public function chargeRecurrente(): BelongsTo
+    {
+        return $this->belongsTo(ChargeRecurrente::class);
     }
 
     /** Recette reçue par chèque : le bordereau qui l'a remise en banque. */

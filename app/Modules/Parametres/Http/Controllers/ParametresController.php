@@ -35,18 +35,21 @@ class ParametresController extends Controller
 
         /** @var Tenant $tenant */
         $tenant = $request->user()->tenant;
-        $settings = $tenant->settings ?? [];
 
-        // On ne persiste que les clés de features connues.
-        $features = $settings['features'] ?? [];
-        foreach ($data['features'] as $cle => $actif) {
-            if (array_key_exists($cle, Tenant::FEATURES_DEFAUT)) {
-                $features[$cle] = (bool) $actif;
+        // Sur les réglages relus sous verrou, pas sur la copie du début de
+        // requête : un enregistrement simultané d'un autre écran reste.
+        Tenant::modifierReglages($tenant->id, function (array $settings) use ($data) {
+            // On ne persiste que les clés de features connues.
+            $features = $settings['features'] ?? [];
+            foreach ($data['features'] as $cle => $actif) {
+                if (array_key_exists($cle, Tenant::FEATURES_DEFAUT)) {
+                    $features[$cle] = (bool) $actif;
+                }
             }
-        }
-        $settings['features'] = $features;
+            $settings['features'] = $features;
 
-        $tenant->update(['settings' => $settings]);
+            return $settings;
+        });
 
         return response()->json(['data' => $this->payload($tenant->refresh())]);
     }
@@ -75,21 +78,24 @@ class ParametresController extends Controller
 
         /** @var Tenant $tenant */
         $tenant = $request->user()->tenant;
-        $settings = $tenant->settings ?? [];
 
-        foreach (self::CHAMPS_SOCIETE as $champ) {
-            if (array_key_exists($champ, $data)) {
-                $valeur = $data[$champ] !== null ? trim($data[$champ]) : null;
-                $settings[$champ] = $valeur === '' ? null : $valeur;
-            }
-        }
-
-        $maj = ['settings' => $settings];
+        $colonnes = [];
         if (array_key_exists('name', $data) && trim($data['name']) !== '') {
-            $maj['name'] = trim($data['name']);
+            $colonnes['name'] = trim($data['name']);
         }
 
-        $tenant->update($maj);
+        // Comme update() : les réglages relus sous verrou, seuls les champs
+        // de la société changent.
+        Tenant::modifierReglages($tenant->id, function (array $settings) use ($data) {
+            foreach (self::CHAMPS_SOCIETE as $champ) {
+                if (array_key_exists($champ, $data)) {
+                    $valeur = $data[$champ] !== null ? trim($data[$champ]) : null;
+                    $settings[$champ] = $valeur === '' ? null : $valeur;
+                }
+            }
+
+            return $settings;
+        }, $colonnes);
 
         return response()->json(['data' => $this->payload($tenant->refresh())]);
     }
