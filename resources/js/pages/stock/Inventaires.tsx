@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import SelecteurProduit from '@/components/SelecteurProduit';
 import { api } from '@/lib/api';
 import type { Entrepot, Inventaire, Paginated, Produit } from '@/types';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 const STATUT_BADGE: Record<string, string> = {
     brouillon: 'bg-slate-100 text-slate-600',
@@ -22,6 +23,17 @@ export default function Inventaires({ entrepots }: { entrepots: Entrepot[] }) {
     const [note, setNote] = useState('');
     const [error, setError] = useState<string | null>(null);
     const queryClient = useQueryClient();
+
+    // Retour à la liste (« Retour », ou l'inventaire supprimé après sa
+    // confirmation) : le bouton qui avait le focus a disparu avec le détail, il
+    // tomberait sur <body>. La liste le reprend.
+    const tableau = useRef<HTMLTableElement>(null);
+    const retourListe = useRef(false);
+    useEffect(() => {
+        if (selectedId !== null || !retourListe.current) return;
+        retourListe.current = false;
+        tableau.current?.focus();
+    }, [selectedId]);
 
     const { data, isLoading } = useQuery({
         queryKey: ['inventaires'],
@@ -54,7 +66,15 @@ export default function Inventaires({ entrepots }: { entrepots: Entrepot[] }) {
     });
 
     if (selectedId !== null) {
-        return <InventaireDetail id={selectedId} onBack={() => setSelectedId(null)} />;
+        return (
+            <InventaireDetail
+                id={selectedId}
+                onBack={() => {
+                    retourListe.current = true;
+                    setSelectedId(null);
+                }}
+            />
+        );
     }
 
     const input =
@@ -113,7 +133,7 @@ export default function Inventaires({ entrepots }: { entrepots: Entrepot[] }) {
             )}
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
+                <table ref={tableau} tabIndex={-1} aria-label={t('Inventaire')} className="w-full text-left text-sm focus:outline-none">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                             <th className="px-4 py-3">{t('Code')}</th>
@@ -171,6 +191,10 @@ export default function Inventaires({ entrepots }: { entrepots: Entrepot[] }) {
 
 function InventaireDetail({ id, onBack }: { id: number; onBack: () => void }) {
     const t = useT();
+    const confirmer = useConfirmer();
+    // Validé, l'inventaire perd ses boutons : le focus, revenu sur « Valider »
+    // après la confirmation, irait sur <body>. Le titre, lui, reste.
+    const titre = useRef<HTMLHeadingElement>(null);
     const [counts, setCounts] = useState<Record<number, string>>({});
     const [extra, setExtra] = useState<{ id: number; code: string; name: string; unit: string | null }[]>([]);
     // L'article complet choisi dans le sélecteur : son code, son nom et son
@@ -239,6 +263,7 @@ function InventaireDetail({ id, onBack }: { id: number; onBack: () => void }) {
             setError(null);
             setExtra([]);
             invalidate();
+            titre.current?.focus();
         },
         onError,
     });
@@ -266,6 +291,31 @@ function InventaireDetail({ id, onBack }: { id: number; onBack: () => void }) {
     );
     const dejaPresent = aAjouter !== null && presents.has(aAjouter.id);
 
+    // Rien n'a encore touché le stock : seul le comptage saisi se perd.
+    const demanderSuppression = async (code: string) => {
+        const oui = await confirmer({
+            titre: t("Supprimer l'inventaire {code} ?", { code }),
+            message: t("Les quantités comptées sont perdues ; le stock n'a pas encore été ajusté. La suppression est définitive."),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) supprimer.mutate();
+    };
+
+    // Le geste qui ajuste le stock, sans retour : la fenêtre dit lequel, et ce
+    // que deviennent les articles laissés sans quantité.
+    const demanderValidation = async (code: string, entrepot: string) => {
+        const oui = await confirmer({
+            titre: t("Valider l'inventaire {code} ?", { code }),
+            message: t(
+                "Le comptage est enregistré, puis le stock de « {entrepot} » prend les quantités comptées : chaque écart devient un mouvement d'ajustement. Les articles sans quantité comptée ne bougent pas. Un inventaire validé ne se modifie plus.",
+                { entrepot },
+            ),
+            action: t('Valider et ajuster le stock'),
+        });
+        if (oui) valider.mutate();
+    };
+
     if (isLoading || !inventaire) {
         return <div className="py-8 text-center text-slate-400">{t('Chargement…')}</div>;
     }
@@ -291,7 +341,7 @@ function InventaireDetail({ id, onBack }: { id: number; onBack: () => void }) {
                     <button onClick={onBack} className="text-sm text-emerald-600 hover:underline">
                         {t('← Retour aux inventaires')}
                     </button>
-                    <h2 className="mt-1 flex items-center gap-2 text-lg font-semibold text-slate-900">
+                    <h2 ref={titre} tabIndex={-1} className="mt-1 flex items-center gap-2 text-lg font-semibold text-slate-900 focus:outline-none">
                         <span className="font-mono">{inventaire.code}</span>
                         <span className={`rounded px-1.5 py-0.5 text-xs ${STATUT_BADGE[inventaire.statut]}`}>
                             {readonly ? 'Validé' : 'Brouillon'}
@@ -302,7 +352,8 @@ function InventaireDetail({ id, onBack }: { id: number; onBack: () => void }) {
                 {!readonly && (
                     <div className="flex gap-2">
                         <button
-                            onClick={() => window.confirm('Supprimer cet inventaire ?') && supprimer.mutate()}
+                            type="button"
+                            onClick={() => demanderSuppression(inventaire.code)}
                             className="rounded-md border border-slate-300 px-3 py-2 text-sm text-red-600 transition hover:bg-red-50"
                         >
                             {t('Supprimer')}
@@ -315,7 +366,8 @@ function InventaireDetail({ id, onBack }: { id: number; onBack: () => void }) {
                             {enregistrer.isPending ? 'Enregistrement…' : 'Enregistrer le comptage'}
                         </button>
                         <button
-                            onClick={() => window.confirm('Valider et ajuster le stock ?') && valider.mutate()}
+                            type="button"
+                            onClick={() => demanderValidation(inventaire.code, inventaire.entrepot?.name ?? '—')}
                             disabled={valider.isPending}
                             className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
                         >
@@ -325,7 +377,13 @@ function InventaireDetail({ id, onBack }: { id: number; onBack: () => void }) {
                 )}
             </div>
 
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Région toujours là, seul son texte change : une région qui naît
+                avec son message n'est pas lue partout (VoiceOver). Après une
+                confirmation, le focus est loin d'ici. Vide, `empty:m-0` lui ôte
+                l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            </div>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
                 <table className="w-full text-left text-sm">

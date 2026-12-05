@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
 import { useT } from '@/lib/langue';
+import Surcouche from '@/components/Surcouche';
 import type { CommandeReapproResultat, ReapproOrigine, StockAlerte } from '@/types';
 
 /** Combien de lignes on montre : un écran de suivi veut les plus urgentes, pas la page 7. */
@@ -65,6 +66,14 @@ export default function AReapprovisionner({ entrepotId }: { entrepotId: string }
     const commandable = (a: StockAlerte) => a.suggestion !== null && parseFloat(a.suggestion) > 0;
     const selectionnees = lignes.visibles.filter((a) => selection.includes(a.produit_id) && commandable(a));
 
+    /**
+     * Un double clic, une Entrée répétée sur « Créer les commandes » : une
+     * seule requête. La clé d'idempotence protège déjà le serveur ; ce verrou
+     * évite le second aller-retour, et tient dès le premier clic — `isPending`
+     * n'est vu qu'au rendu suivant.
+     */
+    const envoi = useRef(false);
+
     const mutation = useMutation({
         mutationFn: async () => {
             const { data } = await api.post<{ data: CommandeReapproResultat }>('/achats/commandes-reappro', {
@@ -83,7 +92,29 @@ export default function AReapprovisionner({ entrepotId }: { entrepotId: string }
             queryClient.invalidateQueries({ queryKey: ['stock-niveaux'] });
             queryClient.invalidateQueries({ queryKey: ['stock-alertes'] });
         },
+        onSettled: () => {
+            envoi.current = false;
+        },
     });
+
+    const commander = () => {
+        if (envoi.current) return;
+        envoi.current = true;
+        mutation.mutate();
+    };
+
+    const erreur = mutation.isError
+        ? ((mutation.error as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+          t('La commande n’a pas pu être créée.'))
+        : null;
+
+    // Après la création, la barre « Commander » disparaît avec la sélection, et
+    // la fenêtre avec elle : le focus n'aurait plus où revenir. Il va au
+    // compte rendu, qui est lu.
+    const compteRendu = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (resultat) compteRendu.current?.focus();
+    }, [resultat]);
 
     if (isLoading) {
         return <p className="text-sm text-slate-400">{t('Chargement des articles à commander…')}</p>;
@@ -107,14 +138,15 @@ export default function AReapprovisionner({ entrepotId }: { entrepotId: string }
                 )}
             </div>
 
-            {resultat && <Resultat resultat={resultat} onFermer={() => setResultat(null)} />}
+            {resultat && <Resultat ref={compteRendu} resultat={resultat} onFermer={() => setResultat(null)} />}
 
-            {mutation.isError && (
-                <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
-                    {(mutation.error as { response?: { data?: { message?: string } } })?.response?.data?.message ??
-                        t('La commande n’a pas pu être créée.')}
-                </p>
-            )}
+            {/* Fenêtre ouverte, le refus s'affiche DANS la fenêtre : ici, il
+                serait sous le voile. Région toujours là, seul son texte change
+                (une région qui naît avec son message n'est pas lue partout) ;
+                vide, `empty:m-0` lui ôte l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {erreur && !confirmation && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{erreur}</p>}
+            </div>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
                 <table className="w-full text-start text-sm">
@@ -221,8 +253,9 @@ export default function AReapprovisionner({ entrepotId }: { entrepotId: string }
                 <Confirmation
                     lignes={selectionnees}
                     enCours={mutation.isPending}
+                    erreur={erreur}
                     onAnnuler={() => setConfirmation(false)}
-                    onConfirmer={() => mutation.mutate()}
+                    onConfirmer={commander}
                 />
             )}
         </section>
@@ -235,19 +268,30 @@ export default function AReapprovisionner({ entrepotId }: { entrepotId: string }
  * Le formulaire pré-rempli servait aussi à cela : on voyait ce qu'on allait
  * créer avant de l'enregistrer. En commandant d'un geste, il faut la remplacer,
  * sans quoi le clic devient un pari.
+ *
+ * Une Surcouche centrée, nommée par son titre et décrite par ce qui va se
+ * passer (lus à l'ouverture). Le focus va au bouton de création : créer des
+ * commandes n'est pas une destruction. Un clic sur le voile vaut « Annuler » :
+ * il n'y a rien à perdre, aucune saisie.
  */
 function Confirmation({
     lignes,
     enCours,
+    erreur,
     onAnnuler,
     onConfirmer,
 }: {
     lignes: StockAlerte[];
     enCours: boolean;
+    /** Le refus du serveur, montré ici tant que la fenêtre est ouverte. */
+    erreur: string | null;
     onAnnuler: () => void;
     onConfirmer: () => void;
 }) {
     const t = useT();
+    const base = useId();
+    const titre = `${base}-titre`;
+    const description = `${base}-description`;
 
     const groupes = new Map<string, StockAlerte[]>();
     for (const ligne of lignes) {
@@ -258,10 +302,19 @@ function Confirmation({
     const orphelins = groupes.get('') ?? [];
 
     return (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 p-4 sm:items-center">
-            <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
-                <h3 className="font-medium text-slate-900">{t('Confirmer la commande')}</h3>
-                <p className="mt-1 text-sm text-slate-500">
+        <Surcouche forme="centre" largeur="max-w-lg" onFermer={onAnnuler} etiquettePar={titre} decritPar={description}>
+            {/* Entrée MAINTENUE sur « Commander » : la répétition arriverait
+                sur le bouton de création, qui a le focus, et commanderait à
+                la place de l'utilisateur. */}
+            <div
+                onKeyDown={(e) => {
+                    if (e.repeat && e.key === 'Enter') e.preventDefault();
+                }}
+            >
+                <h2 id={titre} className="font-medium text-slate-900">
+                    {t('Confirmer la commande')}
+                </h2>
+                <p id={description} className="mt-1 text-sm text-slate-500">
                     {t('Une commande par fournisseur sera créée et validée. Les quantités sont recalculées à cet instant.')}
                 </p>
 
@@ -298,29 +351,50 @@ function Confirmation({
                     )}
                 </div>
 
-                <div className="mt-5 flex justify-end gap-3">
+                {/* Région présente dès l'ouverture : le refus y CHANGE le texte, et il est lu. */}
+                <div role="alert">
+                    {erreur && <p className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{erreur}</p>}
+                </div>
+
+                <div className="mt-5 flex flex-wrap justify-end gap-3">
                     <button type="button" onClick={onAnnuler} className="rounded-md border border-slate-300 px-4 py-2 text-sm">
                         {t('Annuler')}
                     </button>
+                    {/* `aria-disabled` plutôt que `disabled` pendant l'envoi :
+                        un bouton désactivé perd le focus, qui sortirait de la
+                        fenêtre. Le clic de trop est ignoré par `onConfirmer`. */}
                     <button
                         type="button"
+                        data-autofocus
                         onClick={onConfirmer}
-                        disabled={enCours}
-                        className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                        aria-disabled={enCours || undefined}
+                        className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 aria-disabled:cursor-wait aria-disabled:opacity-50"
                     >
                         {enCours ? t('Création…') : t('Créer les commandes')}
                     </button>
                 </div>
             </div>
-        </div>
+        </Surcouche>
     );
 }
 
-function Resultat({ resultat, onFermer }: { resultat: CommandeReapproResultat; onFermer: () => void }) {
+/**
+ * Le compte rendu de la création. Focalisable (`tabIndex` -1) : c'est là que
+ * le focus va quand la fenêtre de confirmation se ferme, son ouvreur parti.
+ */
+function Resultat({
+    resultat,
+    onFermer,
+    ref,
+}: {
+    resultat: CommandeReapproResultat;
+    onFermer: () => void;
+    ref?: Ref<HTMLDivElement>;
+}) {
     const t = useT();
 
     return (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm">
+        <div ref={ref} tabIndex={-1} className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm focus:outline-none">
             <div className="flex items-start justify-between gap-3">
                 <div>
                     {resultat.commandes.length > 0 ? (

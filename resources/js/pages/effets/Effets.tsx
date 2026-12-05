@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChampCompteReglement, LibelleCompteReglement, useCompteReglement } from '@/components/CompteReglement';
+import { useConfirmer } from '@/components/Confirmation';
 import Surcouche from '@/components/Surcouche';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
@@ -15,6 +16,7 @@ const STATUTS: Record<EffetStatut, { label: string; classes: string }> = {
 
 export default function Effets() {
     const queryClient = useQueryClient();
+    const confirmer = useConfirmer();
     const [type, setType] = useState<EffetType>('recevoir');
     const [error, setError] = useState<string | null>(null);
 
@@ -50,6 +52,29 @@ export default function Effets() {
             setError(messages ? (Object.values(messages).flat() as string[]).join(' ') : 'Action impossible.');
         },
     });
+
+    // Marqué impayé, l'effet perd ses boutons : le focus, revenu sur « Impayé »
+    // après la confirmation, irait sur <body>. Le tableau, lui, reste.
+    const tableau = useRef<HTMLTableElement>(null);
+
+    // L'écriture d'impayé (client au débit, 3425 au crédit) ne se défait pas
+    // d'ici : traité comme une destruction. Écran resté en français.
+    const demanderImpaye = async (effet: Effet) => {
+        const oui = await confirmer({
+            titre: `Marquer l'effet ${effet.code} impayé ?`,
+            message: (
+                <p>
+                    Les <strong className="tabular-nums">{formatMAD(effet.montant)}</strong> repassent au débit du client
+                    {effet.tiers ? ` ${effet.tiers}` : ''} (effets à recevoir 3425 soldés), et l'effet sort du portefeuille. Ce
+                    marquage ne se défait pas.
+                </p>
+            ),
+            action: 'Marquer impayé',
+            danger: true,
+            traduire: false,
+        });
+        if (oui) action.mutate({ id: effet.id, verb: 'impaye' }, { onSuccess: () => tableau.current?.focus() });
+    };
 
     const isRecevoir = type === 'recevoir';
     const regler = (effet: Effet) =>
@@ -99,10 +124,16 @@ export default function Effets() {
                 ))}
             </div>
 
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Région toujours là, seul son texte change : une région qui naît
+                avec son message n'est pas lue partout (VoiceOver). Après une
+                confirmation, le focus est loin d'ici. Vide, `empty:m-0` lui ôte
+                l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            </div>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
+                <table ref={tableau} tabIndex={-1} aria-label="Effets" className="w-full text-left text-sm focus:outline-none">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                             <th className="px-4 py-3">Effet</th>
@@ -171,10 +202,8 @@ export default function Effets() {
                                             </button>
                                             {isRecevoir && (
                                                 <button
-                                                    onClick={() =>
-                                                        window.confirm(`Marquer l'effet ${effet.code} impayé ?`) &&
-                                                        action.mutate({ id: effet.id, verb: 'impaye' })
-                                                    }
+                                                    type="button"
+                                                    onClick={() => demanderImpaye(effet)}
                                                     className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 transition hover:bg-red-50"
                                                 >
                                                     Impayé

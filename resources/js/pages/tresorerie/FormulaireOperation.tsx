@@ -10,7 +10,7 @@ import {
     ChampTiers,
     useSaisieOperation,
 } from '@/pages/tresorerie/SaisieOperation';
-import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { OperationTresorerieDetail, TypeTresorerie } from '@/types';
 
 type Champ =

@@ -1,11 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { Entrepot } from '@/types';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 export default function Entrepots({ entrepots }: { entrepots: Entrepot[] }) {
     const t = useT();
+    const confirmer = useConfirmer();
     const [name, setName] = useState('');
     const [address, setAddress] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -38,11 +40,16 @@ export default function Entrepots({ entrepots }: { entrepots: Entrepot[] }) {
         onError,
     });
 
+    // La fenêtre de confirmation rend le focus au bouton « Supprimer » de la
+    // ligne ; la ligne partie, il tomberait sur <body>. Le tableau, lui, reste.
+    const tableau = useRef<HTMLTableElement>(null);
+
     const supprimer = useMutation({
         mutationFn: (id: number) => api.delete(`/stock/entrepots/${id}`),
         onSuccess: () => {
             setError(null);
             invalidate();
+            tableau.current?.focus();
         },
         onError,
     });
@@ -52,12 +59,37 @@ export default function Entrepots({ entrepots }: { entrepots: Entrepot[] }) {
         creer.mutate();
     };
 
+    // Le serveur refuse un entrepôt qui a des mouvements : on le dit AVANT,
+    // plutôt que de laisser découvrir le refus après avoir confirmé.
+    const demanderSuppression = async (entrepot: Entrepot) => {
+        const oui = await confirmer({
+            titre: t('Supprimer « {nom} » ?', { nom: entrepot.name }),
+            message: (
+                <>
+                    <p>{t('La suppression est définitive. Un entrepôt qui a des mouvements de stock ne peut pas être supprimé.')}</p>
+                    {entrepot.is_default && (
+                        <p className="mt-2">{t("C'est l'entrepôt par défaut : le plus ancien des autres prendra sa place.")}</p>
+                    )}
+                </>
+            ),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) supprimer.mutate(entrepot.id);
+    };
+
     const input =
         'rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500';
 
     return (
         <div className="space-y-4">
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Région toujours là, seul son texte change : une région qui naît
+                avec son message n'est pas lue partout (VoiceOver). Après une
+                confirmation, le focus est loin d'ici. Vide, `empty:m-0` lui ôte
+                l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            </div>
 
             <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-3 rounded-xl bg-white p-5 shadow-sm">
                 <div>
@@ -78,7 +110,7 @@ export default function Entrepots({ entrepots }: { entrepots: Entrepot[] }) {
             </form>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
+                <table ref={tableau} tabIndex={-1} aria-label={t('Entrepôts')} className="w-full text-left text-sm focus:outline-none">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                             <th className="px-4 py-3">{t('Code')}</th>
@@ -117,10 +149,8 @@ export default function Entrepots({ entrepots }: { entrepots: Entrepot[] }) {
                                 </td>
                                 <td className="px-4 py-3 text-right">
                                     <button
-                                        onClick={() =>
-                                            window.confirm(`Supprimer « ${entrepot.name} » ?`) &&
-                                            supprimer.mutate(entrepot.id)
-                                        }
+                                        type="button"
+                                        onClick={() => demanderSuppression(entrepot)}
                                         className="text-red-500 hover:underline"
                                     >
                                         {t('Supprimer')}

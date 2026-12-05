@@ -15,6 +15,7 @@ import {
     type RaisonNumero,
 } from '@/lib/whatsapp';
 import { useTraduction, type Traduction } from '@/components/ComboboxRecherche';
+import { useConfirmer } from '@/components/Confirmation';
 import Surcouche from '@/components/Surcouche';
 import type { EnvoiWhatsApp, LangueMessage, PreparationWhatsApp, TypeEnvoiWhatsApp } from '@/types';
 
@@ -213,14 +214,23 @@ function cleDuGeste(): string {
  * passer par son bouton « Retour » : un clic sur une autre ligne change de
  * pièce, Échap ferme la surcouche englobante. Ces gestes appartiennent à
  * l'écran parent ; pour qu'il demande confirmation, chaque panneau dont le
- * texte a été retouché s'inscrit ici, avec SA question, dans sa langue.
+ * texte a été retouché s'inscrit ici, avec SA question (la fenêtre de
+ * confirmation de l'application, dans la langue du panneau).
  */
-const brouillons = new Set<() => boolean>();
+const brouillons = new Set<() => Promise<boolean>>();
 
-/** Vrai si l'on peut continuer : aucun message retouché, ou l'utilisateur accepte de l'abandonner. */
-export function abandonnerBrouillonsWhatsApp(): boolean {
-    for (const demander of brouillons) {
-        if (!demander()) return false;
+/**
+ * Vrai si l'on peut continuer : aucun message retouché, ou l'utilisateur
+ * accepte de l'abandonner — une question à la fois. Une PROMESSE : l'appelant
+ * attend la réponse avant d'agir, `if (!(await abandonnerBrouillonsWhatsApp())) return;`.
+ * (Sans `await`, la promesse se lirait « vrai » sans erreur de typage dans
+ * `if (!…)`, et le message partirait sans question.)
+ */
+export async function abandonnerBrouillonsWhatsApp(): Promise<boolean> {
+    for (const demander of [...brouillons]) {
+        // Parti pendant la question précédente (panneau fermé) : rien à demander.
+        if (!brouillons.has(demander)) continue;
+        if (!(await demander())) return false;
     }
 
     return true;
@@ -334,6 +344,7 @@ export function PanneauWhatsApp({
     titreId?: string;
 }) {
     const t = useTraduction(traduire);
+    const confirmer = useConfirmer();
     const { langue: langueEcran } = useLangue();
     const queryClient = useQueryClient();
     const idAuto = useId();
@@ -433,16 +444,33 @@ export function PanneauWhatsApp({
     // texte retouché. Une fois WhatsApp ouvert, le texte est parti, plus rien
     // n'est à protéger.
     const aProteger = modifie && ouverture === null;
-    const question = t('Abandonner le message modifié ?');
+
+    // La question, posée PAR-DESSUS le panneau (empilée sur sa surcouche, ou
+    // sur celle de l'aperçu qui l'intègre) : Échap ou « Garder le message »
+    // n'y ferment qu'elle, et le focus revient où il était dans le panneau.
+    // Le bouton SÛR a le focus : une Entrée de trop ne jette rien.
+    const demanderAbandon = () =>
+        confirmer({
+            titre: t('Abandonner le message modifié ?'),
+            message: t('Vos retouches du texte seront perdues.'),
+            action: t('Abandonner le message'),
+            annuler: t('Garder le message'),
+            danger: true,
+            traduire,
+        });
+    // La dernière version (langue, `traduire`), sans réinscrire le brouillon à chaque rendu.
+    const demandeCourante = useRef(demanderAbandon);
+    demandeCourante.current = demanderAbandon;
+
     useEffect(() => {
         if (!aProteger) return;
-        const demander = () => window.confirm(question);
+        const demander = () => demandeCourante.current();
         brouillons.add(demander);
 
         return () => {
             brouillons.delete(demander);
         };
-    }, [aProteger, question]);
+    }, [aProteger]);
 
     const choixEffectif = choix ?? (data ? (data.numero_selectionne ?? 'autre') : null);
     const analyse = choixEffectif === 'autre' ? normaliserNumero(saisie) : null;
@@ -492,8 +520,12 @@ export function PanneauWhatsApp({
         if (fenetre) journal.mutate(envoi);
     };
 
-    const fermer = () => {
-        if (aProteger && !window.confirm(question)) return;
+    // Échap, le voile, ✕, « Annuler » ou « Retour ». La question part AVANT
+    // tout `await`, pendant l'événement qui la demande (le clic, le `cancel`
+    // d'Échap) : ouverte plus tard, sans geste de l'utilisateur, Chrome la
+    // grouperait avec le panneau, et un seul Échap fermerait les deux.
+    const fermer = async () => {
+        if (aProteger && !(await demanderAbandon())) return;
         onFermer();
     };
 

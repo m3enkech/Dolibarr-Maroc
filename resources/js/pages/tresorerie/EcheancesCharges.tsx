@@ -19,7 +19,7 @@ import {
     TYPES_OPERATION,
 } from '@/pages/tresorerie/commun';
 import { AUTRE, ChampCompteTresorerie, ChampsTvaMode, useCategoriesOperation, useSaisieOperation } from '@/pages/tresorerie/SaisieOperation';
-import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { ChargeRecurrenteDetail, EcheanceCharge, PaiementEcheance } from '@/types';
 
 /** La clé d'une échéance : une charge et une période. */

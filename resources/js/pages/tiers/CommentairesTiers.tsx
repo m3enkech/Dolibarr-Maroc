@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useFormats } from '@/lib/formats-langue';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 type Commentaire = {
     id: number;
@@ -75,6 +76,7 @@ const messageServeur = (err: unknown, defaut: string) => {
  */
 export default function CommentairesTiers({ tiersId }: { tiersId: number }) {
     const t = useT();
+    const confirmer = useConfirmer();
     const { can, user } = useAuth();
     const { dateHeure, ilYA } = useFormats();
     const queryClient = useQueryClient();
@@ -169,10 +171,28 @@ export default function CommentairesTiers({ tiersId }: { tiersId: number }) {
         publication.mutate(saisie);
     };
 
-    const supprimer = (c: Commentaire) => {
+    const supprimer = async (c: Commentaire) => {
         setErreur(null);
         setAnnonce('');
-        if (!window.confirm(t('Supprimer ce commentaire ?'))) return;
+        // L'auteur, la date et un extrait disent LEQUEL : sur un fil de vingt
+        // notes, « ce commentaire » ne suffisait pas. Découpé par caractères
+        // (Array.from), pour ne pas couper un emoji en deux.
+        const caracteres = Array.from(c.contenu);
+        const extrait = caracteres.length > 160 ? `${caracteres.slice(0, 160).join('').trimEnd()}…` : c.contenu;
+        const oui = await confirmer({
+            titre: t('Supprimer le commentaire de {nom} du {date} ?', { nom: c.auteur.nom, date: dateHeure(c.created_at) }),
+            message: (
+                <>
+                    <blockquote dir="auto" className="whitespace-pre-line border-s-2 border-slate-200 ps-3 text-slate-700">
+                        {extrait}
+                    </blockquote>
+                    <p className="mt-2">{t('La suppression est définitive.')}</p>
+                </>
+            ),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (!oui) return;
 
         // Le bouton disparaît avec son commentaire, et le focus avec lui : on
         // le pose sur le champ de saisie, sinon sur le titre du fil.

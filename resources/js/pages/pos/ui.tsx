@@ -1,7 +1,10 @@
 /**
  * Briques partagées du POS : lignes de panier (arrondis identiques au backend),
- * pavé numérique tactile et formatage des montants.
+ * pavé numérique tactile, formatage des montants et garde de la douchette dans
+ * les fenêtres de la caisse.
  */
+
+import { useRef, type KeyboardEvent } from 'react';
 
 export interface CartLine {
     key: string;
@@ -160,4 +163,39 @@ export function Numpad({ value, onChange, quickAmounts, onQuickAdd }: NumpadProp
             </button>
         </div>
     );
+}
+
+/* ------------------------------------------------------------------ */
+/* Douchette dans une fenêtre                                          */
+/* ------------------------------------------------------------------ */
+
+/** Écart sous lequel une Entrée vient de la douchette qui vient de taper, pas d'une main. */
+const RAFALE_DOUCHETTE_MS = 100;
+
+/**
+ * Une douchette tape comme un clavier : une rafale de caractères, puis Entrée.
+ * Fenêtre ouverte, la page derrière est inerte — le scan n'y ajoute rien —,
+ * mais la rafale tombe sur le bouton qui a le focus dans la fenêtre : ses
+ * caractères n'y font rien, et l'Entrée finale l'actionnerait. « Nouvelle
+ * vente » ôterait le rendu monnaie de l'écran avant qu'on l'ait rendu, une
+ * touche du pavé s'ajouterait au fond de caisse, « Valider la vente »
+ * rejouerait un encaissement refusé.
+ *
+ * Le gestionnaire rendu se pose en `onKeyDownCapture` sur la carte de la
+ * fenêtre : il retient une Entrée qui suit de près un caractère tapé hors
+ * d'un champ (aucune main n'enchaîne aussi vite). Dans un champ, la saisie lui
+ * appartient : on n'y touche pas.
+ */
+export function useGardeDouchette() {
+    const dernierCaractere = useRef(Number.NEGATIVE_INFINITY);
+
+    return (e: KeyboardEvent<HTMLElement>) => {
+        if (e.target instanceof Element && e.target.closest('input, select, textarea')) return;
+
+        if (e.key === 'Enter') {
+            if (e.timeStamp - dernierCaractere.current < RAFALE_DOUCHETTE_MS) e.preventDefault();
+        } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            dernierCaractere.current = e.timeStamp;
+        }
+    };
 }

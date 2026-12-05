@@ -18,7 +18,7 @@ import {
 import EcheancesCharges, { useCharge } from '@/pages/tresorerie/EcheancesCharges';
 import FormulaireCharge from '@/pages/tresorerie/FormulaireCharge';
 import { useCategoriesOperation } from '@/pages/tresorerie/SaisieOperation';
-import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { ChargeRecurrente, ChargeRecurrenteDetail } from '@/types';
 
 type Geste = 'suspendre' | 'reprendre' | 'terminer' | 'supprimer';

@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
+import { useConfirmer } from '@/components/Confirmation';
 import type { ComptaMappingRow, Compte } from '@/types';
 
 interface LettrageLigne {
@@ -38,6 +39,10 @@ export default function Lettrage({
     const [message, setMessage] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const queryClient = useQueryClient();
+    const confirmer = useConfirmer();
+    // Délettrée, la ligne perd son bouton de lettre (ou quitte la vue « lettrées ») :
+    // le focus, revenu sur ce bouton après la confirmation, va au tableau.
+    const tableau = useRef<HTMLTableElement>(null);
 
     const compteActif = compteId || (compteClients ? String(compteClients) : '');
 
@@ -94,13 +99,26 @@ export default function Lettrage({
     const delettrer = useMutation({
         mutationFn: (code: string) =>
             api.post('/compta/lettrage/delettrer', { compte_id: parseInt(compteActif, 10), code }),
-        onSuccess: () => {
+        onSuccess: (_res, code) => {
             setError(null);
-            setMessage('Lettrage supprimé.');
+            setMessage(`Lettrage « ${code} » supprimé.`);
             invalidate();
+            tableau.current?.focus();
         },
         onError,
     });
+
+    // Se défait (les lignes redeviennent lettrables) : pas une destruction, le
+    // focus va au bouton d'action. Écran resté en français.
+    const demanderDelettrage = async (code: string) => {
+        const oui = await confirmer({
+            titre: `Délettrer le groupe « ${code} » ?`,
+            message: 'Ses lignes redeviennent non lettrées : le solde non lettré du compte les reprend, et vous pourrez les lettrer de nouveau.',
+            action: 'Délettrer',
+            traduire: false,
+        });
+        if (oui) delettrer.mutate(code);
+    };
 
     const toggle = (id: number) =>
         setSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -167,11 +185,15 @@ export default function Lettrage({
                 </button>
             </div>
 
-            {message && <div className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</div>}
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Régions vivantes TOUJOURS présentes : le compte rendu d'un
+                délettrage arrive après la confirmation, loin du focus. */}
+            <div role="status">
+                {message && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}
+            </div>
+            <div role="alert">{error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}</div>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
+                <table ref={tableau} tabIndex={-1} aria-label="Lignes du compte" className="w-full text-left text-sm focus:outline-none">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                             <th className="w-10 px-4 py-3"></th>
@@ -223,10 +245,8 @@ export default function Lettrage({
                                 <td className="px-4 py-2.5">
                                     {ligne.lettrage && (
                                         <button
-                                            onClick={() =>
-                                                window.confirm(`Délettrer le groupe « ${ligne.lettrage} » ?`) &&
-                                                delettrer.mutate(ligne.lettrage!)
-                                            }
+                                            type="button"
+                                            onClick={() => demanderDelettrage(ligne.lettrage!)}
                                             title="Cliquer pour délettrer"
                                             className="rounded bg-emerald-100 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-700 hover:bg-red-100 hover:text-red-700"
                                         >

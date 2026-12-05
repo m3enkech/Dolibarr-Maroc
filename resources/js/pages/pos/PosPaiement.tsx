@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Numpad, dh } from '@/pages/pos/ui';
+import { useId, useMemo, useState } from 'react';
+import Surcouche from '@/components/Surcouche';
+import { Numpad, dh, useGardeDouchette } from '@/pages/pos/ui';
 import { useT } from '@/lib/langue';
 
 export interface PaiementSaisi {
@@ -28,14 +29,19 @@ interface PosPaiementProps {
 }
 
 /**
- * Overlay d'encaissement : le vendeur choisit un mode, saisit le montant reçu
+ * Fenêtre d'encaissement : le vendeur choisit un mode, saisit le montant reçu
  * au pavé numérique (espèces) et peut mixer plusieurs paiements. Le rendu de
  * monnaie s'affiche en direct dès que les espèces dépassent le reste dû.
+ *
+ * Un <dialog> modal (Surcouche) : tant qu'elle est ouverte, la caisse derrière
+ * est inerte — un scan ne peut plus ajouter d'article au ticket qu'on encaisse.
  */
 export default function PosPaiement({
     total, pending, error, client, creditDisponible, creditPossible, onCancel, onSubmit,
 }: PosPaiementProps) {
     const t = useT();
+    const id = useId();
+    const gardeDouchette = useGardeDouchette();
     const [paiements, setPaiements] = useState<PaiementSaisi[]>([]);
     const [donne, setDonne] = useState(0); // espèces réellement remises
     const [input, setInput] = useState('');
@@ -78,25 +84,37 @@ export default function PosPaiement({
         }
     };
 
-    // L'overlay défile : sur un écran court, le mode crédit rallonge le contenu
-    // et son bouton doit rester atteignable.
+    // La fenêtre défile (Surcouche `plein`) : sur un écran court, le mode
+    // crédit rallonge le contenu et son bouton doit rester atteignable.
     return (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-sm sm:items-center">
+        <Surcouche
+            forme="plein"
+            sombre
+            // Échap et le geste retour annulent l'encaissement, comme le bouton
+            // « Annuler ». Un appui à côté de la carte, lui, ne fait rien : sur
+            // un écran tactile, il ferait perdre les paiements déjà saisis.
+            fermeture="echap"
+            onFermer={onCancel}
+            // Nommée par son titre ET le montant : « Encaissement 1 234,00 DH ».
+            etiquettePar={`${id}-titre ${id}-total`}
+        >
             <div
                 className="my-auto w-full max-w-3xl rounded-3xl border border-white/10 bg-slate-900/90 p-6 shadow-2xl shadow-emerald-500/10"
                 style={{ animation: 'pos-pop 0.25s ease-out' }}
+                onKeyDownCapture={gardeDouchette}
             >
                 <div className="flex items-start justify-between">
                     <div>
-                        <div className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-400">
+                        <h2 id={`${id}-titre`} className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-400">
                             {t('Encaissement')}
-                        </div>
-                        <div className="mt-1 flex items-baseline gap-2">
+                        </h2>
+                        <div id={`${id}-total`} className="mt-1 flex items-baseline gap-2">
                             <span className="text-5xl font-bold tabular-nums text-white">{dh(total)}</span>
                             <span className="text-lg text-slate-400">DH</span>
                         </div>
                     </div>
                     <button
+                        type="button"
                         onClick={onCancel}
                         className="rounded-xl border border-white/10 px-4 py-2 text-sm text-slate-300 transition hover:bg-white/[0.06]"
                     >
@@ -104,19 +122,30 @@ export default function PosPaiement({
                     </button>
                 </div>
 
-                {error && (
-                    <div className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-                        {error}
-                    </div>
-                )}
+                {/* Présente dès l'ouverture, seul son texte change : une région
+                    qui naît avec son message n'est pas lue partout (VoiceOver).
+                    Le focus, lui, est resté sur le bouton de validation, qui ne
+                    se désactive plus pendant l'envoi (voir plus bas). */}
+                <div role="alert">
+                    {error && (
+                        <p className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</p>
+                    )}
+                </div>
 
                 <div className="mt-6 grid gap-6 md:grid-cols-2">
                     {/* Colonne gauche : modes + montant + numpad */}
                     <div>
+                        {/* Focus initial sur le mode retenu (Espèces à
+                            l'ouverture) : le montant se saisit au pavé, il n'a
+                            pas de champ. Une Entrée de trop n'y fait que
+                            re-choisir ce mode. */}
                         <div className="grid grid-cols-3 gap-2">
                             {MODES.map((m) => (
                                 <button
                                     key={m.key}
+                                    type="button"
+                                    aria-pressed={mode === m.key}
+                                    data-autofocus={mode === m.key || undefined}
                                     onClick={() => setMode(m.key)}
                                     className={`h-16 rounded-2xl border text-sm font-semibold transition active:scale-95 ${
                                         mode === m.key
@@ -226,9 +255,10 @@ export default function PosPaiement({
                             <div className="mt-4">
                                 {creditAutorise ? (
                                     <button
-                                        onClick={() => onSubmit(paiements, donne > 0 ? donne : null, true)}
-                                        disabled={pending}
-                                        className="h-14 w-full rounded-2xl border border-amber-400/40 bg-amber-400/10 text-sm font-bold uppercase tracking-widest text-amber-300 transition active:scale-[0.98] hover:bg-amber-400/20 disabled:opacity-40"
+                                        type="button"
+                                        onClick={() => !pending && onSubmit(paiements, donne > 0 ? donne : null, true)}
+                                        aria-disabled={pending || undefined}
+                                        className="h-14 w-full rounded-2xl border border-amber-400/40 bg-amber-400/10 text-sm font-bold uppercase tracking-widest text-amber-300 transition active:scale-[0.98] hover:bg-amber-400/20 aria-disabled:cursor-wait aria-disabled:opacity-40"
                                     >
                                         Laisser {dh(reste)} DH à crédit — {client?.name}
                                     </button>
@@ -244,10 +274,17 @@ export default function PosPaiement({
                             </div>
                         )}
 
+                        {/* Pendant l'envoi : `aria-disabled` et non `disabled`, qui
+                            ôterait le focus au bouton (il tomberait sur <body>, et
+                            un refus ne serait plus lu depuis là). Le second appui
+                            est écarté ici. `disabled` reste pour un paiement
+                            incomplet, état où le focus n'y est pas. */}
                         <button
-                            onClick={() => onSubmit(paiements, donne > 0 ? donne : null, false)}
-                            disabled={!complet || pending}
-                            className={`mt-4 h-16 rounded-2xl text-lg font-bold uppercase tracking-widest transition active:scale-[0.98] disabled:opacity-30 ${
+                            type="button"
+                            onClick={() => !pending && onSubmit(paiements, donne > 0 ? donne : null, false)}
+                            disabled={!complet}
+                            aria-disabled={pending || undefined}
+                            className={`mt-4 h-16 rounded-2xl text-lg font-bold uppercase tracking-widest transition active:scale-[0.98] disabled:opacity-30 aria-disabled:cursor-wait aria-disabled:opacity-30 ${
                                 complet
                                     ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-[0_0_40px_rgba(16,185,129,0.4)]'
                                     : 'border border-white/10 bg-white/[0.04] text-slate-500'
@@ -258,6 +295,6 @@ export default function PosPaiement({
                     </div>
                 </div>
             </div>
-        </div>
+        </Surcouche>
     );
 }

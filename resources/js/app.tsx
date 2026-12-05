@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAuth } from '@/lib/auth';
 import { LangueProvider } from '@/lib/langue';
+import { ConfirmationProvider } from '@/components/Confirmation';
 import Layout from '@/components/Layout';
 import Landing from '@/pages/Landing';
 import { PortailAuthProvider, RequirePortailAuth } from '@/lib/portail-auth';
@@ -65,6 +66,9 @@ function App() {
             {/* La langue est au-dessus de tout : elle vaut pour l'ERP comme
                 pour le portail, et pose `dir` sur <html>. */}
             <LangueProvider>
+            {/* Les confirmations (useConfirmer) : une seule fenêtre pour toute
+                l'application, sous la langue pour ses mots par défaut. */}
+            <ConfirmationProvider>
             <BrowserRouter>
                 <AuthProvider>
                     <Routes>
@@ -169,6 +173,7 @@ function App() {
                     </Routes>
                 </AuthProvider>
             </BrowserRouter>
+            </ConfirmationProvider>
             </LangueProvider>
         </QueryClientProvider>
     );

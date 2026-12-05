@@ -270,6 +270,10 @@ export default function Superadmin() {
     const { user } = useAuth();
     const queryClient = useQueryClient();
     const [expanded, setExpanded] = useState<number | null>(null);
+    // Le refus du serveur sur une entreprise : affiché SUR SA LIGNE, sous le
+    // bouton qui l'a provoqué, à la place de l'alert() qui figeait la page.
+    // Effacé au geste suivant (une autre suspension, un changement de plan).
+    const [refus, setRefus] = useState<{ id: number; message: string } | null>(null);
 
     const { data, isLoading } = useQuery({
         queryKey: ['superadmin', 'tenants'],
@@ -281,14 +285,16 @@ export default function Superadmin() {
     const maj = useMutation({
         mutationFn: (v: { id: number; plan?: string; billing_cycle?: string }) =>
             api.put(`/superadmin/tenants/${v.id}`, { plan: v.plan, billing_cycle: v.billing_cycle }),
+        onMutate: () => setRefus(null),
         onSuccess: refresh,
     });
 
     const suspendre = useMutation({
         mutationFn: (v: { id: number; suspend: boolean }) =>
             api.post(`/superadmin/tenants/${v.id}/${v.suspend ? 'suspend' : 'reactivate'}`),
+        onMutate: () => setRefus(null),
         onSuccess: refresh,
-        onError: (err: any) => alert(err?.response?.data?.message ?? 'Action impossible.'),
+        onError: (err: any, v) => setRefus({ id: v.id, message: err?.response?.data?.message ?? t('Action impossible.') }),
     });
 
     if (user && !user.is_superadmin) return <Navigate to="/dashboard" replace />;
@@ -391,11 +397,23 @@ export default function Superadmin() {
                                             </td>
                                             <td className="px-4 py-3 text-right">
                                                 <button
+                                                    type="button"
                                                     onClick={() => suspendre.mutate({ id: entreprise.id, suspend: !entreprise.suspended })}
                                                     className={`text-xs hover:underline ${entreprise.suspended ? 'text-emerald-600' : 'text-red-600'}`}
                                                 >
                                                     {entreprise.suspended ? 'Réactiver' : 'Suspendre'}
                                                 </button>
+                                                {/* Région TOUJOURS présente : un refus qui y arrive est
+                                                    annoncé (une région qui apparaît avec son texte ne
+                                                    l'est pas à coup sûr). En bloc en ligne, il suit
+                                                    l'alignement de la cellule, comme le bouton. */}
+                                                <div role="alert">
+                                                    {refus?.id === entreprise.id && (
+                                                        <p className="mt-1 inline-block max-w-56 text-start text-xs text-red-700">
+                                                            {refus.message}
+                                                        </p>
+                                                    )}
+                                                </div>
                                             </td>
                                         </tr>
                                         {expanded === entreprise.id && (

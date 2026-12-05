@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Surcouche from '@/components/Surcouche';
 import { api } from '@/lib/api';
 import { centimesVersMontant, EN_FRANCAIS, invaliderPrevisionnel, lireCentimes } from '@/pages/tresorerie/commun';
-import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { ParametresPrevisionnel as Parametres } from '@/types';
 
 type Champ = 'seuil_alerte' | 'tva_previsionnel' | 'tva_periodicite';

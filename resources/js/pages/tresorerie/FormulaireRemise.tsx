@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import { aujourdHui, centimesVersMontant, cleCheque, dateFr, EN_FRANCAIS, invaliderOperations, lireCentimes } from '@/pages/tresorerie/commun';
 import { OptionsComptes, parDefaut, useComptesTresorerie } from '@/pages/tresorerie/SaisieOperation';
-import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { ChequesARemettre, OperationTresorerieDetail } from '@/types';
 
 type Champ = 'compte_tresorerie_id' | 'date' | 'paiement_ids' | 'montant_hors_pieces' | 'libelle' | 'reference';

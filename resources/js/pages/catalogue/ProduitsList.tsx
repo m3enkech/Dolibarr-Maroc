@@ -1,13 +1,15 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { formatMAD, formatTva } from '@/lib/format';
 import type { Paginated, Produit } from '@/types';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 export default function ProduitsList() {
     const t = useT();
+    const confirmer = useConfirmer();
     const [search, setSearch] = useState('');
     const [type, setType] = useState('');
     const [page, setPage] = useState(1);
@@ -24,18 +26,29 @@ export default function ProduitsList() {
         placeholderData: keepPreviousData,
     });
 
+    // La fenêtre de confirmation rend le focus au bouton « Supprimer » de la
+    // ligne ; la ligne partie, il tomberait sur <body>. Le tableau, lui, reste.
+    const tableau = useRef<HTMLTableElement>(null);
+
     const deleteMutation = useMutation({
         mutationFn: (id: number) => api.delete(`/produits/${id}`),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['produits'] });
             queryClient.invalidateQueries({ queryKey: ['produits-count'] });
+            tableau.current?.focus();
         },
     });
 
-    const handleDelete = (produit: Produit) => {
-        if (window.confirm(`Supprimer « ${produit.name} » (${produit.code}) ?`)) {
-            deleteMutation.mutate(produit.id);
-        }
+    // Le produit est archivé, pas effacé (suppression douce côté serveur) :
+    // les pièces qui le citent gardent leurs lignes.
+    const handleDelete = async (produit: Produit) => {
+        const oui = await confirmer({
+            titre: t('Supprimer « {nom} » ({code}) ?', { nom: produit.name, code: produit.code }),
+            message: t('Il ne sera plus proposé au catalogue ni dans les nouvelles pièces ; les pièces déjà établies gardent leurs lignes.'),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) deleteMutation.mutate(produit.id);
     };
 
     return (
@@ -87,7 +100,12 @@ export default function ProduitsList() {
             </div>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
+                <table
+                    ref={tableau}
+                    tabIndex={-1}
+                    aria-label={t('Produits et services')}
+                    className="w-full text-left text-sm focus:outline-none"
+                >
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                             <th className="px-4 py-3">{t('Code')}</th>
@@ -160,6 +178,7 @@ export default function ProduitsList() {
                                         {t('Modifier')}
                                     </Link>
                                     <button
+                                        type="button"
                                         onClick={() => handleDelete(produit)}
                                         className="text-red-500 hover:underline"
                                     >

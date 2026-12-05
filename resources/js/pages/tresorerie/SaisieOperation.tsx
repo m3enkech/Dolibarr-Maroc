@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import { EN_FRANCAIS, MODES_OPERATION, TAUX_TVA, ventiler } from '@/pages/tresorerie/commun';
 import SelecteurContrepartie, { type CompteContrepartie } from '@/pages/tresorerie/SelecteurContrepartie';
-import { CHAMP, LIBELLE } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, LIBELLE } from '@/lib/useErreursFormulaire';
 import type { CategorieOperation, CompteTresorerie, TypeTresorerie } from '@/types';
 
 /**

@@ -18,7 +18,7 @@ import {
     NATURES_VIREMENT,
     TYPES_OPERATION,
 } from '@/pages/tresorerie/commun';
-import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { OperationTresorerieDetail } from '@/types';
 
 type Champ = 'date' | 'motif';

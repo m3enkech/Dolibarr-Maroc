@@ -8,6 +8,7 @@ import { useFeatures } from '@/lib/features';
 import { formatMAD } from '@/lib/format';
 import { useFormats } from '@/lib/formats-langue';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 import MenuDeroulant, { type ElementMenu } from '@/components/MenuDeroulant';
 import Pagination from '@/components/Pagination';
 import { achatStatutClasses, achatStatutLabel } from '@/pages/achats/common';
@@ -213,6 +214,7 @@ function FicheTiers({
     retour: { pathname: string; search: string };
 }) {
     const t = useT();
+    const confirmer = useConfirmer();
     const { can } = useAuth();
     const { features } = useFeatures();
     const navigate = useNavigate();
@@ -546,17 +548,26 @@ function FicheTiers({
 
     // Un tiers qui a des pièces est refusé par le serveur (422) : son message,
     // « désactivez-le plutôt », s'affiche ici tel quel.
+    // L'identifiant voyage avec la demande : la confirmation attend la
+    // réponse, et la fiche affichée a pu changer entre-temps (Précédent du
+    // navigateur) — c'est le tiers NOMMÉ dans la question qu'on supprime.
     const suppression = useMutation({
-        mutationFn: () => api.delete(`/tiers/${id}`),
+        mutationFn: (cible: string) => api.delete(`/tiers/${cible}`),
         onSuccess: () => rafraichir(true),
         onError: (err) => echec(err, t('La suppression a échoué.')),
     });
 
     const ecritureEnCours = conversion.isPending || activation.isPending || suppression.isPending;
 
-    const supprimer = () => {
+    const supprimer = async () => {
         setCompteRendu(null);
-        if (window.confirm(t('Supprimer « {nom} » ({code}) ?', { nom: tiers.name, code: tiers.code }))) {
+        const oui = await confirmer({
+            titre: t('Supprimer « {nom} » ({code}) ?', { nom: tiers.name, code: tiers.code }),
+            message: t('La suppression est définitive. Un tiers qui a des pièces ne peut pas être supprimé : désactivez-le plutôt.'),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) {
             // Le retour à la liste vit ICI et non dans useMutation : ce rappel-ci
             // n'est pas appelé si la fiche a été démontée entre-temps. Et même
             // montée, on ne ferme que si l'URL désigne ENCORE ce tiers — sinon
@@ -568,7 +579,7 @@ function FicheTiers({
             // liste, elle, reste — c'est elle qui dit « supprimé ». Fiche d'un
             // autre tiers ouverte entre-temps : on reste dessus, mais la liste
             // le dit quand même.
-            suppression.mutate(undefined, {
+            suppression.mutate(id, {
                 onSuccess: () => {
                     const { id: idCourant, retour: versLaListe, ici } = routeCourante.current;
                     const etat: EtatRetourListe = { supprime: { nom: tiers.name, code: tiers.code } };

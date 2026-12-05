@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
 import { dateFr, EN_FRANCAIS, nomRubrique, plageSemaine } from '@/pages/tresorerie/commun';
-import { EntetePanneau } from '@/pages/tresorerie/useErreursFormulaire';
+import { EntetePanneau } from '@/lib/useErreursFormulaire';
 import type { DetailPrevisionnel, LignePrevisionnel } from '@/types';
 
 /** Les rubriques dont un retard est une CRÉANCE : hors du solde, sauf demande. */

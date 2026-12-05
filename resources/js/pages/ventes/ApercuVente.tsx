@@ -10,6 +10,7 @@ import { abandonnerBrouillonsWhatsApp, BoutonWhatsApp, PanneauWhatsApp } from '@
 import { statutClasses, statutLabel, TYPE_LABELS } from '@/pages/ventes/common';
 import type { DocumentVente } from '@/types';
 import { useT } from '@/lib/langue';
+import { MEDIA_LG, useMediaQuery } from '@/lib/useMediaQuery';
 
 /**
  * Le détail d'une pièce, EN LECTURE, sans quitter la liste.
@@ -26,9 +27,13 @@ import { useT } from '@/lib/langue';
  *    lignes suivantes vers le bas : sur un tableau qu'on balaie du regard, la
  *    ligne qu'on comparait change de place à chaque clic.
  *
- * 3. SUR TÉLÉPHONE, UNE FEUILLE DU BAS. Un panneau latéral y deviendrait un
- *    piège sous un long tableau. Même composant, conteneur différent — comme
- *    le détail par dépôt de l'écran de suivi.
+ * 3. SOUS 1024 PX, UNE SURCOUCHE. La colonne collante y deviendrait un piège
+ *    sous un long tableau : le contenu passe dans une Surcouche (<dialog>
+ *    modal : feuille du bas sur téléphone, panneau latéral sur tablette).
+ *    Même contenu, conteneur différent — comme le détail par dépôt de l'écran
+ *    de suivi. Franchir le palier aperçu ouvert garde la pièce et l'envoi
+ *    WhatsApp en cours (état tenu ici), mais un message retouché dans ce
+ *    dernier repart du texte proposé : il vit dans le panneau, remonté à neuf.
  *
  * `surcouche` : panneau posé par-dessus l'écran à TOUTES les largeurs. C'est
  * la forme de la fiche tiers, déjà colonne de droite d'une vue liste + fiche :
@@ -52,6 +57,7 @@ export default function ApercuVente({
 }) {
     const t = useT();
     const titre = useId();
+    const large = useMediaQuery(MEDIA_LG);
     // La pièce dont on prépare l'envoi, et celle dont on revient (pour rendre
     // le focus à son bouton).
     const [envoiPour, setEnvoiPour] = useState<number | null>(null);
@@ -71,9 +77,11 @@ export default function ApercuVente({
 
     // Échap, le voile, ✕ : un message retouché dans le panneau WhatsApp ne
     // disparaît pas sans confirmation. (Changer de ligne dans la liste pose la
-    // même question, côté liste.)
-    const fermer = () => {
-        if (abandonnerBrouillonsWhatsApp()) onFermer();
+    // même question, côté liste.) Réponse ATTENDUE : la question est posée
+    // dans une fenêtre de l'application, pas par un window.confirm qui gèle
+    // la page et répond sur-le-champ.
+    const fermer = async () => {
+        if (await abandonnerBrouillonsWhatsApp()) onFermer();
     };
 
     const { data: doc, isLoading, isError, error, refetch, isFetching } = useQuery({
@@ -270,7 +278,9 @@ export default function ApercuVente({
             contenu
         );
 
-    if (surcouche) {
+    // Rien n'y porte `data-autofocus` : c'est une pièce qu'on lit, le focus va
+    // au panneau et son titre (type et numéro) est lu.
+    if (surcouche || !large) {
         return (
             <Surcouche onFermer={fermer} etiquettePar={titre}>
                 {affiche}
@@ -282,8 +292,12 @@ export default function ApercuVente({
     // bas (« Ouvrir WhatsApp », les derniers totaux) restait sous le bord tant
     // que la liste n'était pas défilée jusqu'au bout — et défiler la page ne le
     // découvrait pas, puisqu'elle la suit. Bornée à l'écran, elle défile seule.
+    // `min-w-0` : élément de grille, un long libellé ne pousse pas la liste.
     return (
-        <aside className="fixed inset-x-0 bottom-0 z-40 max-h-[75vh] overflow-y-auto rounded-t-2xl bg-white p-5 shadow-2xl lg:sticky lg:inset-x-auto lg:bottom-auto lg:top-4 lg:z-auto lg:max-h-[calc(100vh-2rem)] lg:self-start lg:rounded-xl lg:shadow-sm">
+        <aside
+            aria-labelledby={titre}
+            className="sticky top-4 max-h-[calc(100vh-2rem)] min-w-0 self-start overflow-y-auto rounded-xl bg-white p-5 shadow-sm"
+        >
             {affiche}
         </aside>
     );

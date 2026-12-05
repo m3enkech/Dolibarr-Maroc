@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import type { EquipeData, EquipeInvitation, RoleOption } from '@/types';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 function lienInvitation(token: string): string {
     return `${window.location.origin}/rejoindre/${token}`;
@@ -35,6 +36,13 @@ export default function Equipe() {
     const [role, setRole] = useState('commercial');
     const [erreur, setErreur] = useState<string | null>(null);
     const [dernierLien, setDernierLien] = useState<EquipeInvitation | null>(null);
+    const confirmer = useConfirmer();
+    // Le refus du serveur sur un membre (dernier administrateur, propre
+    // compte…) : affiché SUR SA LIGNE, à côté de l'action, à la place de
+    // l'alert() qui figeait la page. Effacé au geste suivant sur un membre.
+    const [refusMembre, setRefusMembre] = useState<{ id: number; message: string } | null>(null);
+    // Supprimé, le membre emporte sa ligne et le focus avec : il va au tableau.
+    const tableau = useRef<HTMLTableElement>(null);
 
     const { data, isLoading } = useQuery({
         queryKey: ['equipe'],
@@ -57,24 +65,44 @@ export default function Equipe() {
         },
     });
 
+    const refus = (err: any, id: number, repli: string) => {
+        const messages = err?.response?.data?.errors;
+        setRefusMembre({ id, message: messages ? (Object.values(messages).flat() as string[]).join(' ') : repli });
+    };
+
     const majUser = useMutation({
         mutationFn: (v: { id: number; role?: string; is_active?: boolean }) =>
             api.put(`/equipe/users/${v.id}`, { role: v.role, is_active: v.is_active }),
+        onMutate: () => setRefusMembre(null),
         onSuccess: rafraichir,
-        onError: (err: any) => {
-            const messages = err?.response?.data?.errors;
-            alert(messages ? (Object.values(messages).flat() as string[]).join(' ') : 'Action impossible.');
-        },
+        onError: (err: any, v) => refus(err, v.id, t('Action impossible.')),
     });
 
     const supprimerUser = useMutation({
         mutationFn: (id: number) => api.delete(`/equipe/users/${id}`),
-        onSuccess: rafraichir,
-        onError: (err: any) => {
-            const messages = err?.response?.data?.errors;
-            alert(messages ? (Object.values(messages).flat() as string[]).join(' ') : 'Suppression impossible.');
+        onMutate: () => setRefusMembre(null),
+        onSuccess: () => {
+            rafraichir();
+            tableau.current?.focus();
         },
+        onError: (err: any, id) => refus(err, id, t('Suppression impossible.')),
     });
+
+    // Suppression définitive (le compte et ses sessions) ; désactiver coupe
+    // l'accès sans rien perdre, on le rappelle.
+    const demanderSuppression = async (u: { id: number; name: string; email: string }) => {
+        setRefusMembre(null);
+        const oui = await confirmer({
+            titre: t('Supprimer « {nom} » ?', { nom: u.name }),
+            message: t(
+                "Son compte ({email}) est supprimé et ses sessions fermées : il ne pourra plus se connecter. La suppression est définitive ; pour lui couper l'accès sans rien effacer, désactivez-le plutôt.",
+                { email: u.email },
+            ),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) supprimerUser.mutate(u.id);
+    };
 
     const revoquer = useMutation({
         mutationFn: (id: number) => api.delete(`/equipe/invitations/${id}`),
@@ -224,7 +252,12 @@ export default function Equipe() {
             <section className="rounded-xl bg-white p-6 shadow-sm">
                 <h2 className="font-medium text-slate-900">{t('Membres ({n})', { n: data.users.length })}</h2>
                 <div className="mt-4 overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table
+                        ref={tableau}
+                        tabIndex={-1}
+                        aria-label={t('Membres ({n})', { n: data.users.length })}
+                        className="w-full text-sm focus:outline-none"
+                    >
                         <thead>
                             <tr className="border-b border-slate-100 text-left text-xs uppercase text-slate-400">
                                 <th className="pb-2">{t('Nom')}</th>
@@ -271,14 +304,25 @@ export default function Equipe() {
                                         </td>
                                         <td className="py-3 text-right">
                                             <button
-                                                onClick={() => {
-                                                    if (confirm(`Supprimer ${u.name} ?`)) supprimerUser.mutate(u.id);
-                                                }}
+                                                type="button"
+                                                onClick={() => demanderSuppression(u)}
                                                 disabled={moi}
                                                 className="text-xs text-red-600 hover:underline disabled:opacity-40"
                                             >
                                                 {t('Supprimer')}
                                             </button>
+                                            {/* Région TOUJOURS présente : un refus qui y arrive est
+                                                annoncé (une région qui apparaît avec son texte ne
+                                                l'est pas à coup sûr). */}
+                                            <div role="alert">
+                                                {/* En bloc en ligne : il suit l'alignement de la
+                                                    cellule, comme le bouton au-dessus. */}
+                                                {refusMembre?.id === u.id && (
+                                                    <p className="mt-1 inline-block max-w-56 text-start text-xs text-red-700">
+                                                        {refusMembre.message}
+                                                    </p>
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
                                 );

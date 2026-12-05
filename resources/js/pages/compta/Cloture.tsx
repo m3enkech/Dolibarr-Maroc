@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
+import { useConfirmer } from '@/components/Confirmation';
 
 interface ExerciceRow {
     annee: number;
@@ -19,7 +20,11 @@ export default function Cloture() {
     const [error, setError] = useState<string | null>(null);
     const [message, setMessage] = useState<string | null>(null);
     const queryClient = useQueryClient();
+    const confirmer = useConfirmer();
     const { user } = useAuth();
+    // Clôturé ou rouvert, l'exercice perd son bouton (un autre prend la main) :
+    // le focus, qui y était revenu après la confirmation, va au tableau.
+    const tableau = useRef<HTMLTableElement>(null);
     const isSuperadmin = user?.is_superadmin === true;
 
     const { data, isLoading } = useQuery({
@@ -51,6 +56,7 @@ export default function Cloture() {
                 'Les à-nouveaux ont été générés et l\'exercice est verrouillé.',
             );
             invalidate();
+            tableau.current?.focus();
         },
         onError: onError('Clôture impossible.'),
     });
@@ -61,32 +67,51 @@ export default function Cloture() {
             setError(null);
             setMessage(`Exercice ${annee} rouvert — les écritures de clôture ont été supprimées et le verrou levé.`);
             invalidate();
+            tableau.current?.focus();
         },
         onError: onError('Réouverture impossible.'),
     });
 
-    const confirmerReouverture = (exercice: ExerciceRow) => {
-        const detail =
-            `Rouvrir l'exercice ${exercice.annee} ?\n\n` +
-            'Les écritures de détermination du résultat et d\'à-nouveaux seront SUPPRIMÉES ' +
-            'et le verrou levé (vous pourrez de nouveau saisir dans cet exercice).';
-        if (window.confirm(detail)) {
-            rouvrir.mutate(exercice.annee);
-        }
+    // Écran resté en français (comptabilité) : la fenêtre aussi (`traduire: false`).
+    const demanderReouverture = async (exercice: ExerciceRow) => {
+        const oui = await confirmer({
+            titre: `Rouvrir l'exercice ${exercice.annee} ?`,
+            message: (
+                <p>
+                    Les écritures de détermination du résultat et d'à-nouveaux seront <strong>supprimées</strong> et le verrou
+                    levé : vous pourrez de nouveau saisir dans cet exercice.
+                </p>
+            ),
+            action: `Rouvrir ${exercice.annee}`,
+            danger: true,
+            traduire: false,
+        });
+        if (oui) rouvrir.mutate(exercice.annee);
     };
 
-    const confirmer = (exercice: ExerciceRow) => {
-        const detail =
-            `Clôturer l'exercice ${exercice.annee} ?\n\n` +
-            `Résultat : ${formatMAD(exercice.resultat)}\n\n` +
-            'Cette opération est IRRÉVERSIBLE :\n' +
-            '• les comptes de charges et produits seront soldés vers le résultat (1161/1162)\n' +
-            `• les à-nouveaux seront générés au 01/01/${exercice.annee + 1}\n` +
-            `• plus aucune écriture ne pourra être datée en ${exercice.annee}`;
-
-        if (window.confirm(detail)) {
-            cloturer.mutate(exercice.annee);
-        }
+    // Irréversible pour l'entreprise (seul le superadmin rouvre) : traitée
+    // comme une destruction, focus initial sur « Annuler ».
+    const demanderCloture = async (exercice: ExerciceRow) => {
+        const oui = await confirmer({
+            titre: `Clôturer l'exercice ${exercice.annee} ?`,
+            message: (
+                <>
+                    <p>
+                        Résultat : <strong className="tabular-nums">{formatMAD(exercice.resultat)}</strong>
+                    </p>
+                    <p className="mt-2 font-medium">Cette opération est irréversible :</p>
+                    <ul className="mt-1 list-disc space-y-1 ps-5">
+                        <li>les comptes de charges et de produits seront soldés vers le résultat (1161/1162) ;</li>
+                        <li>les à-nouveaux seront générés au 01/01/{exercice.annee + 1} ;</li>
+                        <li>plus aucune écriture ne pourra être datée en {exercice.annee}.</li>
+                    </ul>
+                </>
+            ),
+            action: `Clôturer ${exercice.annee}`,
+            danger: true,
+            traduire: false,
+        });
+        if (oui) cloturer.mutate(exercice.annee);
     };
 
     // Seul le plus ancien exercice ouvert est clôturable (chronologie imposée).
@@ -98,11 +123,15 @@ export default function Cloture() {
 
     return (
         <div className="space-y-4">
-            {message && <div className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</div>}
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Régions vivantes TOUJOURS présentes : le compte rendu arrive après
+                la confirmation, loin du focus, et doit être lu. */}
+            <div role="status">
+                {message && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}
+            </div>
+            <div role="alert">{error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}</div>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
+                <table ref={tableau} tabIndex={-1} aria-label="Exercices" className="w-full text-left text-sm focus:outline-none">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                             <th className="px-4 py-3">Exercice</th>
@@ -155,7 +184,8 @@ export default function Cloture() {
                                     <td className="px-4 py-3 text-right">
                                         {exercice.statut === 'ouvert' && exercice.annee === premierOuvert && (
                                             <button
-                                                onClick={() => confirmer(exercice)}
+                                                type="button"
+                                                onClick={() => demanderCloture(exercice)}
                                                 disabled={cloturer.isPending}
                                                 className="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-slate-900 disabled:opacity-50"
                                             >
@@ -164,7 +194,8 @@ export default function Cloture() {
                                         )}
                                         {isSuperadmin && exercice.statut === 'cloture' && exercice.annee === dernierCloture && (
                                             <button
-                                                onClick={() => confirmerReouverture(exercice)}
+                                                type="button"
+                                                onClick={() => demanderReouverture(exercice)}
                                                 disabled={rouvrir.isPending}
                                                 className="rounded-md border border-amber-400 px-3 py-1.5 text-sm font-medium text-amber-700 transition hover:bg-amber-50 disabled:opacity-50"
                                             >

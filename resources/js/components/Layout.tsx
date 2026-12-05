@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState, type MouseEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { useT } from '@/lib/langue';
 import SelecteurLangue from '@/components/SelecteurLangue';
+import Surcouche from '@/components/Surcouche';
+import { MEDIA_LG, useMediaQuery } from '@/lib/useMediaQuery';
 import { NOM_APPLICATION } from '@/lib/marque';
 
 interface MenuLeaf {
@@ -137,12 +139,47 @@ export default function Layout() {
     const location = useLocation();
     const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({});
     const [menuMobile, setMenuMobile] = useState(false);
+    const large = useMediaQuery(MEDIA_LG);
+    const base = useId();
+    const idTiroir = `${base}-tiroir`;
+    const idNomTiroir = `${base}-tiroir-nom`;
 
-    // Sur téléphone, la barre latérale recouvre l'écran : elle doit se refermer
-    // dès qu'on a navigué, sinon on reste devant le menu au lieu de la page.
+    // Passé au palier `lg` tiroir ouvert (tablette tournée, fenêtre élargie) :
+    // la barre latérale prend le relais et le tiroir est démonté. Sans cette
+    // remise à zéro, il ressurgirait tout seul au retour sous `lg`.
+    if (large && menuMobile) setMenuMobile(false);
+
+    // Sur téléphone, le menu recouvre l'écran : il doit se refermer dès qu'on
+    // a navigué (retour arrière compris), sinon on reste devant le menu au
+    // lieu de la page.
     useEffect(() => {
         setMenuMobile(false);
     }, [location.pathname, location.search]);
+
+    // Un lien du tiroir le referme aussi — même celui de la page en cours, qui
+    // ne change pas l'adresse et que l'effet ci-dessus ne verrait donc pas. Un
+    // clic modifié (Ctrl, Maj : nouvel onglet) ne quitte pas la page : le
+    // tiroir reste ouvert.
+    const fermerSurLien = (e: MouseEvent<HTMLElement>) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (e.target instanceof Element && e.target.closest('a')) setMenuMobile(false);
+    };
+
+    // Le tiroir glisse depuis son bord (la droite en arabe), sauf pour qui a
+    // demandé moins de mouvement. Animé sur le <dialog> de la Surcouche, dont
+    // elle fixe seule les classes — et en Tailwind 4 les variantes rtl: ne
+    // s'appliquent pas à translate : le sens se lit donc ici. Posé à
+    // l'accrochage du contenu, avant que le tiroir ne soit peint : pas
+    // d'éclair du tiroir déjà en place.
+    const glisser = useCallback((contenu: HTMLDivElement | null) => {
+        const tiroir = contenu?.closest('dialog');
+        if (!tiroir || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const depart = getComputedStyle(tiroir).direction === 'rtl' ? '100%' : '-100%';
+        tiroir.animate([{ translate: `${depart} 0` }, { translate: '0 0' }], {
+            duration: 200,
+            easing: 'cubic-bezier(0.2, 0, 0, 1)',
+        });
+    }, []);
 
     // Un item/leaf est-il visible pour cet utilisateur ?
     const isVisible = (m: MenuLeaf | MenuNode): boolean => {
@@ -205,145 +242,181 @@ export default function Layout() {
             </NavLink>
         );
 
+    // Le nom de l'application et de la société, en tête du menu.
+    const marque = (
+        <div className="min-w-0">
+            <div className="text-lg font-semibold text-white">{NOM_APPLICATION}</div>
+            <div className="mt-0.5 truncate text-xs text-slate-400">{tenant?.name}</div>
+        </div>
+    );
+
+    // Le menu lui-même, identique dans la barre latérale et dans le tiroir.
+    const menu = (
+        <nav onClick={fermerSurLien} className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
+            {GROUPS.map((group) => {
+                // Un item à sous-menu n'est gardé que s'il a des enfants visibles.
+                const items = group.items
+                    .map((item) => ({
+                        item,
+                        children: item.children?.filter(isVisible) ?? null,
+                    }))
+                    .filter(({ item, children }) =>
+                        item.children ? (children?.length ?? 0) > 0 : isVisible(item),
+                    );
+
+                if (items.length === 0) return null;
+
+                return (
+                    <div key={group.title}>
+                        <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            {t(group.title)}
+                        </div>
+                        <div className="space-y-1">
+                            {items.map(({ item, children }) => {
+                                // Item simple (lien direct).
+                                if (!item.children) {
+                                    return renderLeaf(item as MenuLeaf);
+                                }
+
+                                // Item avec sous-menu dépliable.
+                                const active = childActive(children!);
+                                const open = openMenus[item.label] ?? active;
+
+                                return (
+                                    <div key={item.label}>
+                                        <button
+                                            onClick={() =>
+                                                setOpenMenus((s) => ({ ...s, [item.label]: !open }))
+                                            }
+                                            className={`${LINK_BASE} w-full ${
+                                                active
+                                                    ? 'text-white'
+                                                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                                            }`}
+                                        >
+                                            {item.icon && <span aria-hidden>{item.icon}</span>}
+                                            {t(item.label)}
+                                            <span
+                                                // Fermé, le chevron pointe vers l'intérieur du
+                                                // texte : il se retourne donc en arabe.
+                                                className={`ms-auto text-xs transition-transform ${
+                                                    open ? 'rotate-90' : 'rtl:rotate-180'
+                                                }`}
+                                                aria-hidden
+                                            >
+                                                ›
+                                            </span>
+                                        </button>
+                                        {open && (
+                                            <div className="mt-1 space-y-1 border-s border-slate-800 ps-3">
+                                                {children!.map((c) => (
+                                                    <Link
+                                                        key={c.to}
+                                                        to={c.to}
+                                                        className={`block rounded-md px-3 py-1.5 text-sm transition ${
+                                                            leafActive(c)
+                                                                ? 'bg-emerald-600 text-white'
+                                                                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                                                        }`}
+                                                    >
+                                                        {t(c.label)}
+                                                    </Link>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                );
+            })}
+        </nav>
+    );
+
+    const pied = (
+        <div className="flex items-center justify-between gap-2 border-t border-slate-800 px-5 py-4 text-xs text-slate-400">
+            <span>{t('ERP marocain multi-utilisateurs')}</span>
+            <SelecteurLangue sombre />
+        </div>
+    );
+
     return (
         <div className="flex min-h-screen bg-slate-100">
-            {/* Voile : ferme le menu d'un geste, et empêche de cliquer « au
-                travers » pendant qu'il recouvre la page. */}
-            {menuMobile && (
-                <div
-                    onClick={() => setMenuMobile(false)}
-                    className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden"
-                    aria-hidden
-                />
-            )}
-
-            {/*
-             * Sous 1024 px, la barre latérale sort du flux et coulisse par-dessus
-             * la page : à 390 px elle laisserait sinon 130 px au contenu.
-             * `shrink-0` la protège de l'écrasement quand elle est dans le flux —
-             * en flex, `w-64` seul se laisse comprimer.
-             *
-             * Au bureau, collante et haute d'un écran, son menu défilant en
-             * dedans : dans le flux sans hauteur, elle s'allongeait avec le
-             * menu (près de 950 px) et imposait cette hauteur à TOUTE page —
-             * sur un portable de 800 px, l'espace tiers, taillé pour tenir
-             * dans l'écran avec ses deux colonnes défilantes, glissait alors
-             * d'un bloc sous l'en-tête.
-             */}
-            <aside
-                className={`fixed inset-y-0 start-0 z-40 w-64 shrink-0 flex-col bg-slate-900 text-slate-200 lg:sticky lg:top-0 lg:h-screen lg:flex ${
-                    menuMobile ? 'flex' : 'hidden'
-                }`}
-            >
-                <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">
-                    <div className="min-w-0">
-                        <div className="text-lg font-semibold text-white">{NOM_APPLICATION}</div>
-                        <div className="mt-0.5 truncate text-xs text-slate-400">{tenant?.name}</div>
-                    </div>
-                    <button
-                        onClick={() => setMenuMobile(false)}
-                        className="-me-2 rounded-md p-2 text-slate-400 hover:text-white lg:hidden"
-                        aria-label={t('Fermer')}
+            {large ? (
+                /*
+                 * Au bureau, collante et haute d'un écran, son menu défilant en
+                 * dedans : dans le flux sans hauteur, elle s'allongeait avec le
+                 * menu (près de 950 px) et imposait cette hauteur à TOUTE page —
+                 * sur un portable de 800 px, l'espace tiers, taillé pour tenir
+                 * dans l'écran avec ses deux colonnes défilantes, glissait alors
+                 * d'un bloc sous l'en-tête. `shrink-0` la protège de
+                 * l'écrasement : en flex, `w-64` seul se laisse comprimer.
+                 */
+                <aside className="sticky inset-y-0 start-0 z-40 flex h-screen w-64 shrink-0 flex-col bg-slate-900 text-slate-200">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">{marque}</div>
+                    {menu}
+                    {pied}
+                </aside>
+            ) : (
+                /*
+                 * Sous 1024 px, une colonne de 256 px laisserait 130 px à la page
+                 * sur un téléphone : le menu devient un TIROIR, un <dialog>
+                 * modal (guide « navigation-drawer ») — page inerte, Échap, voile
+                 * et geste retour qui ferment, focus rendu au bouton ☰. Pas le
+                 * thème `sombre` de la Surcouche : son voile presque opaque est
+                 * celui de la caisse ; ici la page doit rester visible derrière,
+                 * c'est ce qui dit qu'un toucher à côté la retrouve. Le fond
+                 * ardoise est donc posé sur le contenu, qui remplit le tiroir.
+                 */
+                menuMobile && (
+                    <Surcouche
+                        forme="tiroir"
+                        largeur="max-w-64"
+                        onFermer={() => setMenuMobile(false)}
+                        etiquettePar={idNomTiroir}
                     >
-                        ✕
-                    </button>
-                </div>
-
-                <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
-                    {GROUPS.map((group) => {
-                        // Un item à sous-menu n'est gardé que s'il a des enfants visibles.
-                        const items = group.items
-                            .map((item) => ({
-                                item,
-                                children: item.children?.filter(isVisible) ?? null,
-                            }))
-                            .filter(({ item, children }) =>
-                                item.children ? (children?.length ?? 0) > 0 : isVisible(item),
-                            );
-
-                        if (items.length === 0) return null;
-
-                        return (
-                            <div key={group.title}>
-                                <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                                    {t(group.title)}
-                                </div>
-                                <div className="space-y-1">
-                                    {items.map(({ item, children }) => {
-                                        // Item simple (lien direct).
-                                        if (!item.children) {
-                                            return renderLeaf(item as MenuLeaf);
-                                        }
-
-                                        // Item avec sous-menu dépliable.
-                                        const active = childActive(children!);
-                                        const open = openMenus[item.label] ?? active;
-
-                                        return (
-                                            <div key={item.label}>
-                                                <button
-                                                    onClick={() =>
-                                                        setOpenMenus((s) => ({ ...s, [item.label]: !open }))
-                                                    }
-                                                    className={`${LINK_BASE} w-full ${
-                                                        active
-                                                            ? 'text-white'
-                                                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                                                    }`}
-                                                >
-                                                    {item.icon && <span aria-hidden>{item.icon}</span>}
-                                                    {t(item.label)}
-                                                    <span
-                                                        // Fermé, le chevron pointe vers l'intérieur du
-                                                        // texte : il se retourne donc en arabe.
-                                                        className={`ms-auto text-xs transition-transform ${
-                                                            open ? 'rotate-90' : 'rtl:rotate-180'
-                                                        }`}
-                                                        aria-hidden
-                                                    >
-                                                        ›
-                                                    </span>
-                                                </button>
-                                                {open && (
-                                                    <div className="mt-1 space-y-1 border-s border-slate-800 ps-3">
-                                                        {children!.map((c) => (
-                                                            <Link
-                                                                key={c.to}
-                                                                to={c.to}
-                                                                className={`block rounded-md px-3 py-1.5 text-sm transition ${
-                                                                    leafActive(c)
-                                                                        ? 'bg-emerald-600 text-white'
-                                                                        : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                                                                }`}
-                                                            >
-                                                                {t(c.label)}
-                                                            </Link>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
+                        <div
+                            ref={glisser}
+                            id={idTiroir}
+                            className="flex h-full flex-col bg-slate-900 text-slate-200 scheme-dark"
+                        >
+                            {/* Le nom du tiroir pour les lecteurs d'écran : un
+                                élément `hidden` désigné par aria-labelledby est
+                                lu quand même, sans ajouter de titre à la page. */}
+                            <span id={idNomTiroir} hidden>
+                                {t('Menu')}
+                            </span>
+                            <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">
+                                {marque}
+                                <button
+                                    type="button"
+                                    data-autofocus
+                                    onClick={() => setMenuMobile(false)}
+                                    className="-me-2 rounded-md p-2 text-slate-400 hover:text-white"
+                                    aria-label={t('Fermer')}
+                                >
+                                    ✕
+                                </button>
                             </div>
-                        );
-                    })}
-                </nav>
-
-                <div className="flex items-center justify-between gap-2 border-t border-slate-800 px-5 py-4 text-xs text-slate-400">
-                    <span>{t('ERP marocain multi-utilisateurs')}</span>
-                    <SelecteurLangue sombre />
-                </div>
-            </aside>
+                            {menu}
+                            {pied}
+                        </div>
+                    </Surcouche>
+                )
+            )}
 
             {/* `min-w-0` : sans lui, un tableau large pousse cette colonne
                 au-delà de l'écran et c'est la PAGE entière qui défile. */}
             <div className="flex min-w-0 flex-1 flex-col">
                 <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
                     <button
+                        type="button"
                         onClick={() => setMenuMobile(true)}
                         className="-ms-1 rounded-md p-2 text-slate-600 transition hover:bg-slate-100 lg:hidden"
                         aria-label={t('Ouvrir le menu')}
+                        aria-expanded={menuMobile}
+                        aria-controls={idTiroir}
                     >
                         <span className="block h-0.5 w-5 bg-current" />
                         <span className="mt-1 block h-0.5 w-5 bg-current" />

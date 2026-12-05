@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 type Contact = {
     id: number;
@@ -26,7 +27,10 @@ const VIDE = { nom: '', fonction: '', email: '', phone: '', mobile: '' };
  */
 export default function ContactsTiers({ tiersId }: { tiersId: number }) {
     const t = useT();
+    const confirmer = useConfirmer();
     const qc = useQueryClient();
+    // Supprimé, le contact emporte sa carte et le focus avec : il va au titre.
+    const titre = useRef<HTMLHeadingElement>(null);
     const [formulaire, setFormulaire] = useState<typeof VIDE | null>(null);
     const [editionId, setEditionId] = useState<number | null>(null);
 
@@ -62,8 +66,30 @@ export default function ContactsTiers({ tiersId }: { tiersId: number }) {
 
     const supprimer = useMutation({
         mutationFn: (id: number) => api.delete(`/tiers/${tiersId}/contacts/${id}`),
-        onSuccess: rafraichir,
+        onSuccess: () => {
+            rafraichir();
+            titre.current?.focus();
+        },
     });
+
+    // Le principal supprimé, le serveur désigne le plus ancien des autres :
+    // on le dit, puisque c'est lui que viseront ensuite documents et relances.
+    const demanderSuppression = async (c: Contact) => {
+        const oui = await confirmer({
+            titre: t('Supprimer « {nom} » ?', { nom: c.nom }),
+            message: (
+                <>
+                    {c.is_principal && (contacts?.length ?? 0) > 1 && (
+                        <p className="mb-2">{t("C'est le contact principal : le plus ancien des autres contacts prendra sa place.")}</p>
+                    )}
+                    <p>{t('La suppression est définitive.')}</p>
+                </>
+            ),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) supprimer.mutate(c.id);
+    };
 
     const ouvrirEdition = (c: Contact) => {
         setEditionId(c.id);
@@ -79,7 +105,9 @@ export default function ContactsTiers({ tiersId }: { tiersId: number }) {
     return (
         <div className="rounded-xl bg-white p-5 shadow-sm">
             <div className="mb-4 flex items-center justify-between">
-                <h2 className="font-medium text-slate-900">{t('Contacts')}</h2>
+                <h2 ref={titre} tabIndex={-1} className="font-medium text-slate-900 focus:outline-none">
+                    {t('Contacts')}
+                </h2>
                 {formulaire === null && (
                     <button
                         onClick={() => {
@@ -139,9 +167,8 @@ export default function ContactsTiers({ tiersId }: { tiersId: number }) {
                                 {t('Modifier')}
                             </button>
                             <button
-                                onClick={() => {
-                                    if (window.confirm(t('Supprimer ce contact ?'))) supprimer.mutate(c.id);
-                                }}
+                                type="button"
+                                onClick={() => demanderSuppression(c)}
                                 className="text-slate-400 underline hover:text-red-600"
                             >
                                 {t('Supprimer')}

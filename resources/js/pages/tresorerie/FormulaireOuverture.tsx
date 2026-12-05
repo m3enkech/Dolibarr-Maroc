@@ -12,7 +12,7 @@ import {
     lireCentimes,
     TYPES_TRESORERIE,
 } from '@/pages/tresorerie/commun';
-import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/pages/tresorerie/useErreursFormulaire';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { CompteTresorerie, ContexteOuvertureTresorerie, OperationTresorerieDetail } from '@/types';
 
 type Champ = 'montant' | 'sens' | 'date';

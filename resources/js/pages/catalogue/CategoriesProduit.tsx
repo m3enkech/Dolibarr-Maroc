@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
 import type { CategorieProduit, Compte, Paginated } from '@/types';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 interface FormState {
     id: number | null;
@@ -27,6 +28,7 @@ const emptyForm: FormState = {
 
 export default function CategoriesProduit() {
     const t = useT();
+    const confirmer = useConfirmer();
     const [form, setForm] = useState<FormState>(emptyForm);
     const [error, setError] = useState<string | null>(null);
     const queryClient = useQueryClient();
@@ -80,11 +82,36 @@ export default function CategoriesProduit() {
         onError,
     });
 
+    // La fenêtre de confirmation rend le focus au bouton « Supprimer » de la
+    // ligne ; la ligne partie, il tomberait sur <body>. Le tableau, lui, reste.
+    const tableau = useRef<HTMLTableElement>(null);
+
     const remove = useMutation({
         mutationFn: (id: number) => api.delete(`/categories-produit/${id}`),
-        onSuccess: invalidate,
+        onSuccess: () => {
+            invalidate();
+            tableau.current?.focus();
+        },
         onError,
     });
+
+    // Le serveur refuse une catégorie que des produits utilisent : on le dit
+    // AVANT, et le compte de la ligne dit si c'est le cas.
+    const demanderSuppression = async (cat: CategorieProduit) => {
+        const n = cat.produits_count ?? 0;
+        const oui = await confirmer({
+            titre: t('Supprimer « {nom} » ?', { nom: cat.name }),
+            message:
+                n === 0
+                    ? t('La suppression est définitive.')
+                    : n === 1
+                      ? t("1 produit utilise cette catégorie : elle ne pourra pas être supprimée tant qu'il y est rattaché.")
+                      : t("{n} produits utilisent cette catégorie : elle ne pourra pas être supprimée tant qu'ils y sont rattachés.", { n }),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) remove.mutate(cat.id);
+    };
 
     const edit = (cat: CategorieProduit) =>
         setForm({
@@ -129,7 +156,13 @@ export default function CategoriesProduit() {
                 </p>
             </div>
 
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Région toujours là, seul son texte change : une région qui naît
+                avec son message n'est pas lue partout (VoiceOver). Après une
+                confirmation, le focus est loin d'ici. Vide, `empty:m-0` lui ôte
+                l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 rounded-xl bg-white p-5 shadow-sm">
                 <div className="grid gap-4 sm:grid-cols-3">
@@ -223,7 +256,12 @@ export default function CategoriesProduit() {
             </form>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
+                <table
+                    ref={tableau}
+                    tabIndex={-1}
+                    aria-label={t('Catégories comptables')}
+                    className="w-full text-left text-sm focus:outline-none"
+                >
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                             <th className="px-4 py-3">{t('Catégorie')}</th>
@@ -264,9 +302,8 @@ export default function CategoriesProduit() {
                                         {t('Modifier')}
                                     </button>
                                     <button
-                                        onClick={() =>
-                                            window.confirm(`Supprimer « ${cat.name} » ?`) && remove.mutate(cat.id)
-                                        }
+                                        type="button"
+                                        onClick={() => demanderSuppression(cat)}
                                         className="text-red-500 hover:underline"
                                     >
                                         {t('Supprimer')}

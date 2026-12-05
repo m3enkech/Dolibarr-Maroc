@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import SelecteurTiers from '@/components/SelecteurTiers';
 import { api } from '@/lib/api';
 import type { Activite, ActiviteType, Paginated } from '@/types';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 const TYPES: Record<ActiviteType, { label: string; icon: string }> = {
     appel: { label: 'Appel', icon: '📞' },
@@ -15,6 +16,7 @@ const TYPES: Record<ActiviteType, { label: string; icon: string }> = {
 
 export default function Activites() {
     const t = useT();
+    const confirmer = useConfirmer();
     const queryClient = useQueryClient();
     const [vue, setVue] = useState<'a_faire' | 'tout'>('a_faire');
     const [showForm, setShowForm] = useState(false);
@@ -63,11 +65,28 @@ export default function Activites() {
         onError,
     });
 
+    // Le ✕ part avec sa carte : le focus irait sur <body>. La liste, elle, reste.
+    const liste = useRef<HTMLDivElement>(null);
+
     const supprimer = useMutation({
         mutationFn: (id: number) => api.delete(`/crm/activites/${id}`),
-        onSuccess: () => { setError(null); invalidate(); },
+        onSuccess: () => {
+            setError(null);
+            invalidate();
+            liste.current?.focus();
+        },
         onError,
     });
+
+    const demanderSuppression = async (a: Activite) => {
+        const oui = await confirmer({
+            titre: t("Supprimer l'activité « {sujet} » ?", { sujet: a.sujet }),
+            message: t('La suppression est définitive.'),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) supprimer.mutate(a.id);
+    };
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
@@ -101,7 +120,13 @@ export default function Activites() {
                 </button>
             </div>
 
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Région toujours là, seul son texte change : une région qui naît
+                avec son message n'est pas lue partout (VoiceOver). Après une
+                confirmation, le focus est loin d'ici. Vide, `empty:m-0` lui ôte
+                l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            </div>
 
             {showForm && (
                 <form onSubmit={submit} className="space-y-3 rounded-xl bg-white p-5 shadow-sm">
@@ -147,7 +172,7 @@ export default function Activites() {
                 </form>
             )}
 
-            <div className="space-y-2">
+            <div ref={liste} tabIndex={-1} role="group" aria-label={t('Activités')} className="space-y-2 focus:outline-none">
                 {isLoading && <div className="py-8 text-center text-slate-400">{t('Chargement…')}</div>}
                 {!isLoading && data?.length === 0 && (
                     <div className="rounded-xl bg-white py-10 text-center text-sm text-slate-400 shadow-sm">
@@ -188,10 +213,12 @@ export default function Activites() {
                             {a.note && <div className="mt-1 text-sm text-slate-600">{a.note}</div>}
                         </div>
                         <button
-                            onClick={() => window.confirm('Supprimer cette activité ?') && supprimer.mutate(a.id)}
+                            type="button"
+                            onClick={() => demanderSuppression(a)}
+                            aria-label={t("Supprimer l'activité « {sujet} »", { sujet: a.sujet })}
                             className="text-slate-300 transition hover:text-red-400"
                         >
-                            ✕
+                            <span aria-hidden>✕</span>
                         </button>
                     </div>
                 ))}

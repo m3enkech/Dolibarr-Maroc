@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import SelecteurProduit from '@/components/SelecteurProduit';
 import SelecteurTiers from '@/components/SelecteurTiers';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 interface CategorieTarifaire {
     id: number;
@@ -40,6 +41,7 @@ const errMsg = (err: any, fallback: string): string => {
 
 export default function Tarifs() {
     const t = useT();
+    const confirmer = useConfirmer();
     const queryClient = useQueryClient();
     const [error, setError] = useState<string | null>(null);
     const [produitId, setProduitId] = useState<string>('');
@@ -75,10 +77,37 @@ export default function Tarifs() {
         onError: (err) => setError(errMsg(err, 'Création impossible.')),
     });
 
+    // Le ✕ part avec son niveau : le focus irait sur <body>. Le titre de la
+    // section, lui, reste.
+    const titreNiveaux = useRef<HTMLHeadingElement>(null);
+
     const supprimerCategorie = useMutation({
         mutationFn: (id: number) => api.delete(`/categories-tarifaires/${id}`),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['categories-tarifaires'] }),
+        onSuccess: () => {
+            setError(null);
+            queryClient.invalidateQueries({ queryKey: ['categories-tarifaires'] });
+            titreNiveaux.current?.focus();
+        },
+        onError: (err) => setError(errMsg(err, 'Suppression impossible.')),
     });
+
+    // Les prix du niveau tombent avec lui (cascade) et ses clients repassent
+    // au prix catalogue : ce que window.confirm résumait en « et ses prix ».
+    const demanderSuppressionCategorie = async (c: CategorieTarifaire) => {
+        const oui = await confirmer({
+            titre: t('Supprimer le niveau « {nom} » ?', { nom: c.name }),
+            message:
+                c.tarifs_count === 0
+                    ? t('Les clients rattachés à ce niveau repassent au prix catalogue. La suppression est définitive.')
+                    : t(
+                          'Ses prix ({n}) sont supprimés avec lui, et les clients rattachés à ce niveau repassent au prix catalogue. La suppression est définitive.',
+                          { n: c.tarifs_count },
+                      ),
+            action: t('Supprimer'),
+            danger: true,
+        });
+        if (oui) supprimerCategorie.mutate(c.id);
+    };
 
     /* --- Lignes de tarif --- */
     const [cible, setCible] = useState(''); // "cat:3" ou "cli:7"
@@ -155,11 +184,19 @@ export default function Tarifs() {
 
     return (
         <div className="space-y-4">
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Région toujours là, seul son texte change : une région qui naît
+                avec son message n'est pas lue partout (VoiceOver). Après une
+                confirmation, le focus est loin d'ici. Vide, `empty:m-0` lui ôte
+                l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            </div>
 
             {/* Catégories tarifaires */}
             <section className="rounded-xl bg-white p-5 shadow-sm">
-                <h2 className="font-medium text-slate-900">{t('Niveaux de tarif')}</h2>
+                <h2 ref={titreNiveaux} tabIndex={-1} className="font-medium text-slate-900 focus:outline-none">
+                    {t('Niveaux de tarif')}
+                </h2>
                 <p className="mt-1 text-sm text-slate-500">
                     Créez vos niveaux — par exemple <strong>Gros</strong>, <strong>Demi-gros</strong> et{' '}
                     <strong>{t('Détail')}</strong>. Le niveau par défaut s'applique aux clients qui n'en ont pas.
@@ -204,10 +241,12 @@ export default function Tarifs() {
                             {c.is_default && <span className="text-xs text-emerald-600">{t('défaut')}</span>}
                             <span className="text-xs text-slate-400">{c.tarifs_count} prix</span>
                             <button
-                                onClick={() => confirm(`Supprimer « ${c.name} » et ses prix ?`) && supprimerCategorie.mutate(c.id)}
+                                type="button"
+                                onClick={() => demanderSuppressionCategorie(c)}
+                                aria-label={t('Supprimer le niveau « {nom} »', { nom: c.name })}
                                 className="text-slate-300 transition hover:text-red-500"
                             >
-                                ✕
+                                <span aria-hidden>✕</span>
                             </button>
                         </span>
                     ))}

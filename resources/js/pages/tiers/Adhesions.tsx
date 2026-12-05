@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import SelecteurTiers from '@/components/SelecteurTiers';
@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import type { AdhesionStatut, PortailAdhesion } from '@/types';
 import { useT } from '@/lib/langue';
+import { useConfirmer } from '@/components/Confirmation';
 
 const ETAT: Record<AdhesionStatut, { libelle: string; classe: string }> = {
     en_attente: { libelle: 'En attente', classe: 'bg-amber-100 text-amber-700' },
@@ -63,6 +64,7 @@ function AdressePortail({ grossiste }: { grossiste: string }) {
 
 export default function Adhesions() {
     const t = useT();
+    const confirmer = useConfirmer();
     const queryClient = useQueryClient();
     const { tenant, can } = useAuth();
     const peutAgir = can('tiers', 'write');
@@ -101,6 +103,35 @@ export default function Adhesions() {
             setErreur(messageErreur(err, 'Action impossible.'));
         },
     });
+
+    // Refuser et révoquer se rattrapent (« Rouvrir l'accès », plus bas), mais
+    // privent l'acheteur du catalogue : focus sur « Annuler », comme pour une
+    // destruction. L'adresse e-mail quand l'acheteur n'a pas donné de nom.
+    // Fait, la ligne change de section et son bouton disparaît : le focus
+    // tomberait sur <body>. Il va au titre de la page, juste au-dessus du
+    // compte rendu.
+    const titrePage = useRef<HTMLHeadingElement>(null);
+    const apresAction = { onSuccess: () => titrePage.current?.focus() };
+
+    const demanderRefus = async (a: PortailAdhesion) => {
+        const oui = await confirmer({
+            titre: t('Refuser la demande de {nom} ?', { nom: a.acheteur.name ?? a.acheteur.email ?? '—' }),
+            message: t("Il ne pourra pas redéposer de demande ; vous pourrez lui ouvrir l'accès plus tard depuis les demandes closes."),
+            action: t('Refuser'),
+            danger: true,
+        });
+        if (oui) action.mutate({ id: a.id, verbe: 'refuser' }, apresAction);
+    };
+
+    const demanderRevocation = async (a: PortailAdhesion) => {
+        const oui = await confirmer({
+            titre: t("Fermer l'accès de {nom} ?", { nom: a.acheteur.name ?? a.acheteur.email ?? '—' }),
+            message: t("Il ne pourra plus commander en ligne. Sa fiche client est conservée, et l'accès se rouvre depuis les demandes closes."),
+            action: t('Révoquer'),
+            danger: true,
+        });
+        if (oui) action.mutate({ id: a.id, verbe: 'revoquer' }, apresAction);
+    };
 
     /**
      * Un accès révoqué (ou refusé puis reconsidéré) garde sa fiche client : on la
@@ -179,15 +210,22 @@ export default function Adhesions() {
     return (
         <div className="max-w-4xl space-y-6">
             <div>
-                <h1 className="text-xl font-semibold text-slate-900">{t('Adhésions portail')}</h1>
+                <h1 ref={titrePage} tabIndex={-1} className="text-xl font-semibold text-slate-900 focus:outline-none">
+                    {t('Adhésions portail')}
+                </h1>
                 <p className="mt-1 text-sm text-slate-500">
                     Les acheteurs qui demandent l'accès à votre catalogue en ligne. En approuvant, vous les reliez à
                     une fiche client — celle qui porte leurs tarifs.
                 </p>
             </div>
 
-            {message && <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</div>}
-            {erreur && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erreur}</div>}
+            {/* Régions vivantes TOUJOURS présentes : après une confirmation, la
+                ligne change de section et son bouton disparaît ; c'est ici que
+                le résultat se lit. */}
+            <div role="status">
+                {message && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}
+            </div>
+            <div role="alert">{erreur && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erreur}</p>}</div>
 
             {/* Demandes en attente : la seule partie sur laquelle il y a à décider. */}
             <section className="rounded-xl bg-white p-6 shadow-sm">
@@ -221,11 +259,8 @@ export default function Adhesions() {
                                                     {t('Approuver')}
                                                 </button>
                                                 <button
-                                                    onClick={() => {
-                                                        if (confirm(`Refuser la demande de ${a.acheteur.name} ?`)) {
-                                                            action.mutate({ id: a.id, verbe: 'refuser' });
-                                                        }
-                                                    }}
+                                                    type="button"
+                                                    onClick={() => demanderRefus(a)}
                                                     className="text-xs text-red-600 hover:underline"
                                                 >
                                                     {t('Refuser')}
@@ -243,7 +278,7 @@ export default function Adhesions() {
 
             {/* Accès actifs */}
             <section className="rounded-xl bg-white p-6 shadow-sm">
-                <h2 className="font-medium text-slate-900">Accès actifs ({actifs.length})</h2>
+                <h2 className="font-medium text-slate-900">{t('Accès actifs ({n})', { n: actifs.length })}</h2>
 
                 {actifs.length === 0 ? (
                     <p className="mt-3 text-sm text-slate-400">{t('Aucun acheteur ne commande encore en ligne.')}</p>
@@ -278,11 +313,8 @@ export default function Adhesions() {
                                         <td className="py-3 text-right">
                                             {peutAgir && (
                                                 <button
-                                                    onClick={() => {
-                                                        if (confirm(`Fermer l'accès de ${a.acheteur.name} ?`)) {
-                                                            action.mutate({ id: a.id, verbe: 'revoquer' });
-                                                        }
-                                                    }}
+                                                    type="button"
+                                                    onClick={() => demanderRevocation(a)}
                                                     className="text-xs text-red-600 hover:underline"
                                                 >
                                                     {t('Révoquer')}
@@ -300,7 +332,7 @@ export default function Adhesions() {
             {/* Demandes closes : refusées ou révoquées, réouvrables. */}
             {clos.length > 0 && (
                 <section className="rounded-xl bg-white p-6 shadow-sm">
-                    <h2 className="font-medium text-slate-900">Demandes closes ({clos.length})</h2>
+                    <h2 className="font-medium text-slate-900">{t('Demandes closes ({n})', { n: clos.length })}</h2>
                     <p className="mt-1 text-sm text-slate-500">
                         {t("Un acheteur refusé ne peut pas redéposer de demande : la réouverture se fait d'ici.")}
                     </p>

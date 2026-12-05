@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -7,6 +7,10 @@ import { ACHAT_TYPE_LABELS, achatStatutClasses, achatStatutLabel } from '@/pages
 import { MODES_PAIEMENT } from '@/pages/ventes/common';
 import { useFeatures } from '@/lib/features';
 import { ChampCompteReglement, LibelleCompteReglement, useCompteReglement } from '@/components/CompteReglement';
+import { useConfirmer } from '@/components/Confirmation';
+import Surcouche from '@/components/Surcouche';
+import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
+import { aujourdHui, dateFr } from '@/pages/tresorerie/commun';
 import type { DocumentAchat } from '@/types';
 
 export default function AchatDetail() {
@@ -14,7 +18,19 @@ export default function AchatDetail() {
     const navigate = useNavigate();
     const { features } = useFeatures();
     const queryClient = useQueryClient();
+    const confirmer = useConfirmer();
     const [error, setError] = useState<string | null>(null);
+    // « Tirer un effet » : la fenêtre de l'échéance (elle remplace le window.prompt).
+    const [effetOuvert, setEffetOuvert] = useState(false);
+    // Une autre pièce à la même adresse (Précédent du navigateur) : la fenêtre
+    // ouverte pour la première ne se rouvre pas sur la seconde — un effet tiré
+    // sur une facture qui n'a jamais montré son bouton. Ajusté au rendu, comme
+    // dans VenteDetail : aucun rendu ne la montre sur la nouvelle pièce.
+    const [piece, setPiece] = useState(id);
+    if (piece !== id) {
+        setPiece(id);
+        setEffetOuvert(false);
+    }
     const [montant, setMontant] = useState('');
     const [mode, setMode] = useState('virement');
     const [reference, setReference] = useState('');
@@ -64,21 +80,14 @@ export default function AchatDetail() {
         onError,
     });
 
+    // L'identifiant voyage avec la demande : pendant que la confirmation
+    // attend, l'URL a pu changer (Précédent du navigateur) — c'est la pièce
+    // NOMMÉE dans la question qu'on supprime.
     const supprimer = useMutation({
-        mutationFn: () => api.delete(`/achats/documents/${id}`),
+        mutationFn: (docId: number) => api.delete(`/achats/documents/${docId}`),
         onSuccess: () => {
             invalidate();
             navigate('/achats');
-        },
-        onError,
-    });
-
-    const tirerEffet = useMutation({
-        mutationFn: (dateEcheance: string) =>
-            api.post('/effets', { type: 'payer', facture_id: Number(id), date_echeance: dateEcheance }),
-        onSuccess: () => {
-            setError(null);
-            navigate('/effets');
         },
         onError,
     });
@@ -116,6 +125,18 @@ export default function AchatDetail() {
     if (isLoading || !doc) {
         return <div className="py-12 text-center text-slate-400">Chargement…</div>;
     }
+
+    // Un brouillon : rien n'est encore passé en stock ni en comptabilité.
+    const demanderSuppression = async () => {
+        const oui = await confirmer({
+            titre: `Supprimer ${doc.code} ?`,
+            message: 'Ce brouillon disparaît, lignes comprises. La suppression est définitive.',
+            action: 'Supprimer',
+            danger: true,
+            traduire: false,
+        });
+        if (oui) supprimer.mutate(doc.id);
+    };
 
     const isCommande = doc.type === 'commande';
     const peutReceptionner = isCommande && ['valide', 'recue_partielle'].includes(doc.statut);
@@ -169,15 +190,8 @@ export default function AchatDetail() {
                             doc.type === 'facture' &&
                             parseFloat(doc.reste_a_payer ?? doc.total_ttc) > 0 && (
                                 <button
-                                    onClick={() => {
-                                        const defaut = new Date();
-                                        defaut.setDate(defaut.getDate() + 60);
-                                        const saisie = window.prompt(
-                                            'Échéance de l\'effet à payer (AAAA-MM-JJ) :',
-                                            defaut.toISOString().slice(0, 10),
-                                        );
-                                        if (saisie) tirerEffet.mutate(saisie);
-                                    }}
+                                    type="button"
+                                    onClick={() => setEffetOuvert(true)}
                                     className={btnSecondary}
                                     title="Accepter un effet à payer (LCN) sur cette facture"
                                 >
@@ -192,10 +206,7 @@ export default function AchatDetail() {
                                 <Link to={`/achats/${doc.id}/modifier`} className={btnSecondary}>
                                     Modifier
                                 </Link>
-                                <button
-                                    onClick={() => window.confirm(`Supprimer ${doc.code} ?`) && supprimer.mutate()}
-                                    className={btnDanger}
-                                >
+                                <button type="button" onClick={demanderSuppression} className={btnDanger}>
                                     Supprimer
                                 </button>
                             </>
@@ -214,7 +225,13 @@ export default function AchatDetail() {
                 </div>
             </div>
 
-            {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {/* Région toujours là, seul son texte change : une région qui naît
+                avec son message n'est pas lue partout (VoiceOver). Après une
+                confirmation, le focus est loin d'ici. Vide, `empty:m-0` lui ôte
+                l'écart de space-y. */}
+            <div role="alert" className="empty:m-0">
+                {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            </div>
 
             <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
                 <table className="w-full text-left text-sm">
@@ -386,6 +403,144 @@ export default function AchatDetail() {
                     <p className="whitespace-pre-wrap text-sm text-slate-600">{doc.notes}</p>
                 </div>
             )}
+
+            {effetOuvert && <FormulaireEffet doc={doc} onFermer={() => setEffetOuvert(false)} />}
         </div>
+    );
+}
+
+/** Dans `jours` jours, en date LOCALE : `toISOString()` donnait la veille après minuit au Maroc. */
+function dansJours(jours: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() + jours);
+
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+type ChampEffet = 'date_echeance';
+const ORDRE_EFFET: ChampEffet[] = ['date_echeance'];
+
+/**
+ * « Tirer un effet » : l'effet à payer (LCN) accepté sur cette facture. Une
+ * vraie date (sélecteur natif) à la place du window.prompt qui demandait
+ * « AAAA-MM-JJ » en texte libre et laissait partir une faute de frappe.
+ *
+ * CE QUI PART : l'effet porte le RESTE À PAYER de la facture ; son écriture,
+ * datée du jour, solde la dette fournisseur, qui passe en effets à payer
+ * (4415) jusqu'au paiement à l'échéance.
+ *
+ * L'ÉCHÉANCE : 60 jours par défaut, comme avant. Le serveur accepte une date
+ * passée (régularisation d'une traite déjà acceptée) : l'écran ne la bloque
+ * pas, il prévient que l'effet naîtra échu.
+ *
+ * Fenêtre centrée qu'un clic à côté referme (`fermeture` libre) : un seul
+ * champ, déjà rempli, rien de long à perdre. Écran resté en français.
+ */
+function FormulaireEffet({ doc, onFermer }: { doc: DocumentAchat; onFermer: () => void }) {
+    const navigate = useNavigate();
+    const base = useId();
+    const titre = `${base}-titre`;
+    const idAide = `${base}-aide`;
+    const idMontant = `${base}-montant`;
+    const e = useErreursFormulaire<ChampEffet>(base, ORDRE_EFFET);
+    const [date, setDate] = useState(() => dansJours(60));
+    const passee = date !== '' && date < aujourdHui();
+
+    const tirer = useMutation({
+        // La facture voyage avec la demande, pas l'URL du moment.
+        mutationFn: (corps: { facture_id: number; date_echeance: string }) => api.post('/effets', { type: 'payer', ...corps }),
+        onSuccess: () => navigate('/effets'),
+        // « facture » (déjà soldée) ou un exercice clôturé ne visent pas le
+        // champ : message général, lu par role="alert".
+        onError: (err) => e.refus(err, "L'effet n'a pas pu être tiré."),
+    });
+
+    const envoyer = (ev: FormEvent) => {
+        ev.preventDefault();
+        if (tirer.isPending) return;
+        if (e.bloquer(/^\d{4}-\d{2}-\d{2}$/.test(date) ? {} : { date_echeance: "Saisissez la date d'échéance." })) return;
+
+        e.vider();
+        tirer.mutate({ facture_id: doc.id, date_echeance: date });
+    };
+
+    return (
+        // Le montant et l'écriture, lus avec le titre : ce que l'effet engage.
+        <Surcouche forme="centre" onFermer={onFermer} etiquettePar={titre} decritPar={idMontant}>
+            <div lang="fr">
+                <EntetePanneau
+                    id={titre}
+                    titre="Tirer un effet à payer"
+                    sousTitre={
+                        <>
+                            {doc.code}
+                            {doc.tiers && ` · ${doc.tiers.name}`}
+                        </>
+                    }
+                    onFermer={onFermer}
+                />
+
+                <form onSubmit={envoyer} noValidate className="mt-4 space-y-4">
+                    <p id={idMontant} className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                        Montant de l'effet : le reste à payer,{' '}
+                        <strong className="tabular-nums">{formatMAD(doc.reste_a_payer ?? doc.total_ttc)}</strong>. Il solde la dette
+                        fournisseur, qui passe en effets à payer (4415) jusqu'au paiement à l'échéance.
+                    </p>
+
+                    <div className="min-w-0">
+                        <label htmlFor={e.idChamp('date_echeance')} className={LIBELLE}>
+                            Date d'échéance <span aria-hidden className="text-red-600">*</span>
+                        </label>
+                        <input
+                            {...e.aria('date_echeance', idAide)}
+                            name="date_echeance"
+                            type="date"
+                            required
+                            data-autofocus
+                            value={date}
+                            onChange={(ev) => {
+                                setDate(ev.target.value);
+                                e.effacer('date_echeance');
+                            }}
+                            className={`${CHAMP} ${e.bordure('date_echeance')}`}
+                        />
+                        {e.message('date_echeance')}
+                        <p id={idAide} className={`mt-1 text-xs ${passee ? 'text-amber-800' : 'text-slate-500'}`}>
+                            {passee
+                                ? `Échéance déjà passée (${dateFr(date)}) : l'effet sera échu dès sa création.`
+                                : 'Par défaut à 60 jours.'}
+                        </p>
+                    </div>
+
+                    {/* Présente dès l'ouverture, seul son texte change : un refus
+                        qui ne vise pas le champ (facture soldée, exercice clos)
+                        est lu, le focus restant sur « Tirer l'effet ». Vide,
+                        `empty:m-0` lui ôte l'écart de space-y. */}
+                    <div role="alert" className="empty:m-0">
+                        {e.erreurGenerale && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{e.erreurGenerale}</p>}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* `aria-disabled` et non `disabled` : un bouton désactivé
+                            perd le focus, qui tomberait sur <body> hors de la
+                            fenêtre. Le second envoi est écarté par `envoyer`. */}
+                        <button
+                            type="submit"
+                            aria-disabled={tirer.isPending || undefined}
+                            className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 aria-disabled:cursor-wait aria-disabled:opacity-60"
+                        >
+                            {tirer.isPending ? 'Enregistrement…' : "Tirer l'effet"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onFermer}
+                            className="rounded-md border border-slate-300 px-4 py-2 text-sm text-slate-600 transition hover:bg-slate-50"
+                        >
+                            Annuler
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </Surcouche>
     );
 }

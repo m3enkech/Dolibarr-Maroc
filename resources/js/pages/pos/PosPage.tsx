@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import SelecteurTiers, { prechargerTiers } from '@/components/SelecteurTiers';
+import Surcouche, { dialogueOuvert } from '@/components/Surcouche';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import PosPaiement, { type PaiementSaisi } from '@/pages/pos/PosPaiement';
@@ -10,7 +11,7 @@ import PosTicket from '@/pages/pos/PosTicket';
 import { chargerParPages } from '@/pages/pos/chargerParPages';
 import { buildLocalDoc, enqueueSale, queueCount, syncQueue } from '@/pages/pos/offlineQueue';
 import { construireGrille, prixApplicable, type TarifProduit } from '@/pages/pos/tarifs';
-import { RemiseChips, calcLigne, calcTotaux, dh, remiseEffective, type CartLine } from '@/pages/pos/ui';
+import { RemiseChips, calcLigne, calcTotaux, dh, remiseEffective, useGardeDouchette, type CartLine } from '@/pages/pos/ui';
 import type { DocumentVente, Entrepot, PosRapport, PosSession, Produit, StockNiveau, Tiers } from '@/types';
 import { useT } from '@/lib/langue';
 
@@ -78,6 +79,10 @@ export default function PosPage() {
     const [sessionError, setSessionError] = useState<string | null>(null);
     const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
     const [pending, setPending] = useState(queueCount());
+    /** La zone de scan : le champ où la douchette et le clavier tapent. */
+    const recherche = useRef<HTMLInputElement>(null);
+    const idSucces = useId();
+    const gardeDouchette = useGardeDouchette();
 
     /* Horloge temps réel. */
     useEffect(() => {
@@ -97,16 +102,20 @@ export default function PosPage() {
         };
     }, []);
 
-    /* Raccourcis clavier : F9 = encaisser, Échap = fermer l'encaissement. */
+    /*
+     * Raccourci clavier : F9 = encaisser. Une fenêtre ouverte rend la page
+     * inerte, mais les touches frappées DEDANS remontent jusqu'à `window` :
+     * sans ce garde, F9 ouvrirait l'encaissement par-dessus la clôture de
+     * caisse, qu'on peut demander panier plein. Échap n'est plus traité ici :
+     * chaque fenêtre le reçoit elle-même (Surcouche) et décide.
+     */
     useEffect(() => {
         const handler = (e: KeyboardEvent) => {
-            if (e.key === 'F9' && cart.length > 0) {
-                e.preventDefault();
-                setPayOpen(true);
-            }
-            if (e.key === 'Escape') {
-                setPayOpen(false);
-            }
+            if (e.key !== 'F9' || cart.length === 0) return;
+            // Retenu même fenêtre ouverte, comme avant : F9 a un usage propre
+            // dans certains navigateurs (lecteur immersif d'Edge).
+            e.preventDefault();
+            if (!dialogueOuvert()) setPayOpen(true);
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
@@ -526,6 +535,26 @@ export default function PosPage() {
 
     const totaux = calcTotaux(cart, remiseTicket);
 
+    /*
+     * Les fenêtres de la caisse (des <dialog> modaux), calculées une fois : le
+     * rendu les affiche, l'effet suivant surveille qu'il en reste une.
+     */
+    const ouvertureRequise = sessionData !== undefined && !session && !closed;
+    const clotureDemandee = closing && session !== null && rapport !== null;
+    const fenetreOuverte = ouvertureRequise || clotureDemandee || closed !== null || payOpen || success !== null;
+
+    /*
+     * La dernière fenêtre fermée, le focus revient à la zone de scan. Le
+     * navigateur, lui, le rend à ce qui avait ouvert la fenêtre : le bouton
+     * « Encaisser » — désactivé une fois le panier vidé, le focus tombait sur
+     * <body> et la douchette tapait dans le vide — ou « Clôturer (Z) ». Effet
+     * passif : il passe APRÈS la fermeture du <dialog>, faite dans l'effet de
+     * mise en page de Surcouche. Au premier rendu, il tient lieu d'autoFocus.
+     */
+    useEffect(() => {
+        if (!fenetreOuverte) recherche.current?.focus();
+    }, [fenetreOuverte]);
+
     /* ------------------------------------------------------------------ */
 
     return (
@@ -539,6 +568,11 @@ export default function PosPage() {
                     body * { visibility: hidden; }
                     #pos-ticket, #pos-ticket * { visibility: visible; }
                     #pos-ticket { position: fixed; left: 0; top: 0; width: 72mm; }
+                    /* Le ticket s'imprime depuis la fenêtre « Vente encaissée »,
+                       un <dialog> : son voile sombre (::backdrop, que « body * »
+                       n'atteint pas) noircirait le rouleau. Hors couche, cette
+                       règle l'emporte sur les classes backdrop: de Tailwind. */
+                    ::backdrop { background: none; backdrop-filter: none; }
                     @page { size: 80mm auto; margin: 0; }
                 }
             `}</style>
@@ -646,7 +680,7 @@ export default function PosPage() {
                 {/* Produits */}
                 <section className="flex min-h-0 min-w-0 flex-1 flex-col">
                     <input
-                        autoFocus
+                        ref={recherche}
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && onSearchEnter()}
@@ -919,10 +953,10 @@ export default function PosPage() {
             </main>
 
             {/* ---------------------------------------------------------- */}
-            {/* Overlays                                                    */}
+            {/* Fenêtres (<dialog> modaux, rendus dans <body>)              */}
             {/* ---------------------------------------------------------- */}
 
-            {sessionData && !session && !closed && (
+            {ouvertureRequise && (
                 <OuvrirCaisse
                     pending={ouvrir.isPending}
                     error={sessionError}
@@ -931,7 +965,7 @@ export default function PosPage() {
                 />
             )}
 
-            {closing && session && rapport && (
+            {clotureDemandee && session && rapport && (
                 <FermerCaisse
                     session={session}
                     rapport={rapport}
@@ -970,11 +1004,34 @@ export default function PosPage() {
                 />
             )}
 
+            {/*
+             * Vente encaissée. Rien ne la ferme seule : le rendu monnaie doit
+             * rester sous les yeux jusqu'à ce qu'on l'ait rendu. « Nouvelle
+             * vente » (focus initial), Échap ou le geste retour la ferment ; un
+             * appui à côté de la carte, non. Un scan tapé pendant ce temps ne
+             * passe ni derrière (page inerte) ni sur « Nouvelle vente » (garde
+             * de la douchette).
+             */}
             {success && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/90 p-4 backdrop-blur">
+                <Surcouche
+                    forme="plein"
+                    sombre
+                    fermeture="echap"
+                    onFermer={() => setSuccess(null)}
+                    etiquettePar={`${idSucces}-titre`}
+                    // Le code, l'avis hors ligne et le rendu monnaie, lus avec le titre.
+                    decritPar={[
+                        `${idSucces}-code`,
+                        success.offline ? `${idSucces}-horsligne` : null,
+                        success.rendu !== null && parseFloat(success.rendu) > 0 ? `${idSucces}-rendu` : null,
+                    ]
+                        .filter(Boolean)
+                        .join(' ')}
+                >
                     <div
                         className="w-full max-w-lg rounded-3xl border border-white/10 bg-slate-900/90 p-6 text-center shadow-2xl shadow-emerald-500/20"
                         style={{ animation: 'pos-pop 0.3s ease-out' }}
+                        onKeyDownCapture={gardeDouchette}
                     >
                         <svg viewBox="0 0 52 52" className="mx-auto h-20 w-20">
                             <circle
@@ -1000,16 +1057,23 @@ export default function PosPage() {
                                 }}
                             />
                         </svg>
-                        <h2 className="mt-3 text-2xl font-bold text-white">{t('Vente encaissée')}</h2>
-                        <p className="mt-1 font-mono text-sm text-slate-400">{success.doc.code}</p>
+                        <h2 id={`${idSucces}-titre`} className="mt-3 text-2xl font-bold text-white">
+                            {t('Vente encaissée')}
+                        </h2>
+                        <p id={`${idSucces}-code`} className="mt-1 font-mono text-sm text-slate-400">
+                            {success.doc.code}
+                        </p>
                         {success.offline && (
-                            <p className="mx-auto mt-2 max-w-xs rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
+                            <p
+                                id={`${idSucces}-horsligne`}
+                                className="mx-auto mt-2 max-w-xs rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-300"
+                            >
                                 {t('Encaissée hors-ligne. Elle sera synchronisée et numérotée automatiquement au retour du réseau.')}
                             </p>
                         )}
 
                         {success.rendu !== null && parseFloat(success.rendu) > 0 && (
-                            <div className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-6 py-4">
+                            <div id={`${idSucces}-rendu`} className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-6 py-4">
                                 <div className="text-xs font-semibold uppercase tracking-[0.3em] text-amber-300">
                                     {t('Rendu monnaie')}
                                 </div>
@@ -1031,12 +1095,15 @@ export default function PosPage() {
 
                         <div className="mt-5 grid grid-cols-2 gap-3">
                             <button
+                                type="button"
                                 onClick={() => window.print()}
                                 className="h-14 rounded-2xl border border-white/10 bg-white/[0.05] font-semibold text-white transition active:scale-[0.98] hover:bg-white/[0.1]"
                             >
                                 {t('🖨 Imprimer')}
                             </button>
                             <button
+                                type="button"
+                                data-autofocus
                                 onClick={() => setSuccess(null)}
                                 className="h-14 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 font-bold uppercase tracking-widest text-slate-950 shadow-[0_0_30px_rgba(16,185,129,0.35)] transition active:scale-[0.98]"
                             >
@@ -1044,7 +1111,7 @@ export default function PosPage() {
                             </button>
                         </div>
                     </div>
-                </div>
+                </Surcouche>
             )}
         </div>
     );

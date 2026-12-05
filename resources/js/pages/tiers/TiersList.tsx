@@ -8,6 +8,7 @@ import { useFormats } from '@/lib/formats-langue';
 import { useT } from '@/lib/langue';
 import { useDebounce } from '@/lib/useDebounce';
 import Pagination from '@/components/Pagination';
+import { useConfirmer } from '@/components/Confirmation';
 import { aujourdHui, sansParamsFiche, type EtatRetourListe } from '@/pages/tiers/params';
 import type { Paginated, Tiers } from '@/types';
 
@@ -78,6 +79,7 @@ const BOUTON_BARRE =
  */
 export default function TiersList({ idActif }: { idActif: number | null }) {
     const t = useT();
+    const confirmer = useConfirmer();
     const { can } = useAuth();
     const peutEcrire = can('tiers', 'write');
     const location = useLocation();
@@ -277,23 +279,26 @@ export default function TiersList({ idActif }: { idActif: number | null }) {
         },
     });
 
-    const agir = (action: ActionGroupee) => {
+    const agir = async (action: ActionGroupee) => {
         setRetour(null);
-        // Désactiver se défait, mais les lignes sortent alors d'une liste
-        // filtrée sur les actifs : on ne le fait pas sur un clic égaré.
-        if (
-            action === 'desactiver' &&
-            !window.confirm(
-                selectionnes.length === 1
-                    ? t('Désactiver 1 tiers ? Sa fiche, ses pièces et ses impayés restent consultables.')
-                    : t('Désactiver {n} tiers ? Leurs fiches, pièces et impayés restent consultables.', {
-                          n: selectionnes.length,
-                      }),
-            )
-        ) {
-            return;
+        // La sélection DEMANDÉE, figée ici : c'est elle que nomme la question,
+        // et c'est elle qui part, même si la liste se relit pendant qu'on répond.
+        const ids = selectionnes;
+        // Désactiver se défait (« Réactiver »), mais les lignes sortent alors
+        // d'une liste filtrée sur les actifs : on ne le fait pas sur un clic
+        // égaré. Pas une destruction : le focus va au bouton d'action.
+        if (action === 'desactiver') {
+            const un = ids.length === 1;
+            const oui = await confirmer({
+                titre: un ? t('Désactiver 1 tiers ?') : t('Désactiver {n} tiers ?', { n: ids.length }),
+                message: un
+                    ? t('Sa fiche, ses pièces et ses impayés restent consultables. Il sort des listes filtrées sur les actifs ; « Réactiver » le remet en place.')
+                    : t('Leurs fiches, pièces et impayés restent consultables. Ils sortent des listes filtrées sur les actifs ; « Réactiver » les remet en place.'),
+                action: t('Désactiver'),
+            });
+            if (!oui) return;
         }
-        actionGroupee.mutate({ ids: selectionnes, action });
+        actionGroupee.mutate({ ids, action });
     };
 
     /**

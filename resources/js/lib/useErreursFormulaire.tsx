@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isAxiosError } from 'axios';
 
 /**
- * Les erreurs d'un formulaire de trésorerie, champ par champ — le comportement
- * de FormulaireCompte, mis en commun pour les cinq panneaux du lot 2 (dépense,
- * recette, virement, remise, solde d'ouverture, annulation) :
+ * Les erreurs d'un formulaire en panneau, champ par champ — le comportement
+ * de FormulaireCompte (trésorerie), mis en commun pour les panneaux de la
+ * trésorerie puis pour les fenêtres de saisie qui remplacent les
+ * window.prompt (échéance d'un effet, cession d'une immobilisation) :
  *
  * - le message s'affiche SOUS le champ, qui le désigne par `aria-describedby`
  *   seulement tant qu'il existe, et porte `aria-invalid` (« false » sinon,
@@ -155,15 +156,30 @@ export function useErreursFormulaire<C extends string>(base: string, ordre: read
     };
 }
 
-/** Les classes d'un champ de saisie des panneaux de trésorerie (bordure à part). */
+/** Les classes d'un champ de saisie des panneaux (bordure à part). */
 export const CHAMP =
     'w-full min-w-0 rounded-md border bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 disabled:bg-slate-50 disabled:text-slate-500';
 
 /** Libellé au-dessus d'un champ. */
 export const LIBELLE = 'mb-1 block text-sm font-medium text-slate-700';
 
-/** L'en-tête d'un panneau : titre, sous-titre et ✕. */
-export function EntetePanneau({ id, titre, sousTitre, onFermer }: { id: string; titre: string; sousTitre?: ReactNode; onFermer: () => void }) {
+/**
+ * L'en-tête d'un panneau : titre, sous-titre et ✕. `libelleFermer` : le nom
+ * du ✕, à passer traduit sur un écran bilingue (« Fermer » en français sinon).
+ */
+export function EntetePanneau({
+    id,
+    titre,
+    sousTitre,
+    onFermer,
+    libelleFermer = 'Fermer',
+}: {
+    id: string;
+    titre: string;
+    sousTitre?: ReactNode;
+    onFermer: () => void;
+    libelleFermer?: string;
+}) {
     return (
         <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -175,7 +191,7 @@ export function EntetePanneau({ id, titre, sousTitre, onFermer }: { id: string; 
             <button
                 type="button"
                 onClick={onFermer}
-                aria-label="Fermer"
+                aria-label={libelleFermer}
                 className="-me-1 -mt-1 inline-flex size-10 shrink-0 items-center justify-center rounded-md text-2xl leading-none text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
             >
                 <span aria-hidden>×</span>

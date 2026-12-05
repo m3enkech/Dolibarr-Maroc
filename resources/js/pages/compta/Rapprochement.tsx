@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useConfirmer } from '@/components/Confirmation';
 import { formatMAD } from '@/lib/format';
 import { dateFr } from '@/pages/tresorerie/commun';
 import FormulaireOperation from '@/pages/tresorerie/FormulaireOperation';
@@ -99,6 +100,7 @@ const Montant = ({ value }: { value: string }) => {
 
 export default function Rapprochement() {
     const queryClient = useQueryClient();
+    const confirmer = useConfirmer();
     // Ouvert depuis l'écran de trésorerie : `releve` ouvre ce relevé (ses
     // écritures restant à pointer), `compte` présélectionne le compte de
     // l'import quand ce compte n'a encore aucun relevé.
@@ -217,13 +219,42 @@ export default function Rapprochement() {
         },
     });
 
+    // Où va le focus quand la ligne d'un relevé supprimé disparaît avec son
+    // bouton : la liste s'il en reste, sinon (le dernier relevé emporte la
+    // liste) le titre de l'import, toujours là.
+    const listeReleves = useRef<HTMLTableElement>(null);
+    const titreImport = useRef<HTMLHeadingElement>(null);
+
     const supprimer = useMutation({
-        mutationFn: (id: number) => api.delete(`/compta/rapprochement/${id}`),
-        onSuccess: () => {
+        mutationFn: (r: ReleveResume) => api.delete(`/compta/rapprochement/${r.id}`),
+        onSuccess: (_res, r) => {
             setSelectedId(null);
+            setError(null);
+            // La ligne part avec son bouton : la région polie dit ce qui s'est passé.
+            setInfo(`Relevé « ${r.libelle} » supprimé.`);
             rafraichirIndex();
+            ((index?.releves.length ?? 0) > 1 ? listeReleves.current : titreImport.current)?.focus();
+        },
+        onError: (err) => {
+            setInfo(null);
+            setError(errMsg(err, 'Suppression du relevé impossible.'));
         },
     });
+
+    // Les lignes et leurs pointages partent avec le relevé ; le grand livre,
+    // lui, ne bouge pas. Écran resté en français.
+    const demanderSuppression = async (r: ReleveResume) => {
+        const lignes = r.lignes_count === 1 ? 'Sa ligne part' : `Ses ${r.lignes_count} lignes partent`;
+        const pointees = r.lignes_rapprochees_count === 0 ? '' : ` (pointages compris : ${r.lignes_rapprochees_count})`;
+        const oui = await confirmer({
+            titre: `Supprimer le relevé « ${r.libelle} » ?`,
+            message: `${lignes} avec lui${pointees} ; les écritures comptables ne sont pas touchées. La suppression est définitive.`,
+            action: 'Supprimer',
+            danger: true,
+            traduire: false,
+        });
+        if (oui) supprimer.mutate(r);
+    };
 
     /** La fiche de trésorerie du compte d'un relevé : c'est elle qui portera l'opération. */
     const ficheDuReleve = (code: string) => banques.find((b) => b.type === 'banque' && b.compte.code === code) ?? null;
@@ -272,7 +303,9 @@ export default function Rapprochement() {
         <div className="space-y-4">
             {/* Import d'un relevé */}
             <div className="rounded-xl bg-white p-5 shadow-sm">
-                <h2 className="font-medium text-slate-900">Importer un relevé bancaire</h2>
+                <h2 ref={titreImport} tabIndex={-1} className="font-medium text-slate-900 focus:outline-none">
+                    Importer un relevé bancaire
+                </h2>
                 <p className="mt-1 text-sm text-slate-500">
                     Choisissez le compte de trésorerie, puis un fichier Excel/CSV du relevé
                     (colonnes <strong>Date, Libellé, Débit, Crédit</strong> — ou une colonne <strong>Montant</strong> signée).
@@ -338,7 +371,7 @@ export default function Rapprochement() {
             {(index?.releves.length ?? 0) > 0 && (
                 <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
                     <div className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-900">Relevés</div>
-                    <table className="w-full text-left text-sm">
+                    <table ref={listeReleves} tabIndex={-1} aria-label="Relevés" className="w-full text-left text-sm focus:outline-none">
                         <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                             <tr>
                                 <th className="px-4 py-2">Libellé</th>
@@ -365,7 +398,12 @@ export default function Rapprochement() {
                                     </td>
                                     <td className="px-4 py-2 text-right">
                                         <button
-                                            onClick={(e) => { e.stopPropagation(); if (confirm('Supprimer ce relevé ?')) supprimer.mutate(r.id); }}
+                                            type="button"
+                                            // La ligne entière ouvre le relevé : le clic ne doit pas y remonter.
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                demanderSuppression(r);
+                                            }}
                                             className="text-xs text-slate-400 hover:text-red-600"
                                         >
                                             Supprimer

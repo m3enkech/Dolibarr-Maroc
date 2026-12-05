@@ -101,15 +101,18 @@ export default function VentesList() {
     };
 
     // L'aperçu peut porter un message WhatsApp retouché : changer d'onglet ou
-    // de ligne le ferait disparaître sans un mot.
-    const switchTab = (tab: DocumentType) => {
-        if (!abandonnerBrouillonsWhatsApp()) return;
+    // de ligne le ferait disparaître sans un mot. La réponse est ATTENDUE : la
+    // question est posée dans une fenêtre de l'application, pas par un
+    // window.confirm qui répond sur-le-champ (une promesse, toujours vraie à
+    // l'œil d'un `if`, laisserait tout passer).
+    const switchTab = async (tab: DocumentType) => {
+        if (!(await abandonnerBrouillonsWhatsApp())) return;
         setSearchParams({ type: tab });
         setApercu(null);
     };
 
-    const ouvrirApercu = (documentId: number) => {
-        if (documentId !== apercu && !abandonnerBrouillonsWhatsApp()) return;
+    const ouvrirApercu = async (documentId: number) => {
+        if (documentId !== apercu && !(await abandonnerBrouillonsWhatsApp())) return;
         setApercu(documentId);
     };
 

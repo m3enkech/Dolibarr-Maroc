@@ -1,8 +1,17 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Numpad, dh } from '@/pages/pos/ui';
+import Surcouche from '@/components/Surcouche';
+import { Numpad, dh, useGardeDouchette } from '@/pages/pos/ui';
 import type { Entrepot, PosRapport, PosSession } from '@/types';
 import { useT } from '@/lib/langue';
+
+/*
+ * Les trois fenêtres de session sont des <dialog> modaux (Surcouche, forme
+ * `plein` : la carte de chaque écran reste telle quelle, le voile sombre
+ * l'entoure). Ouvertes, elles rendent la caisse derrière inerte : un scan ne
+ * peut plus y ajouter d'article. Le focus revient à la zone de scan quand la
+ * dernière se ferme (PosPage).
+ */
 
 const MODE_LABELS: Record<string, string> = {
     especes: 'Espèces',
@@ -23,38 +32,62 @@ interface OuvrirCaisseProps {
     onOuvrir: (fondCaisse: number, entrepotId: number | null) => void;
 }
 
+/**
+ * BLOQUANTE : pas de vente sans session. On n'en sort qu'en démarrant la
+ * session ou par « Retour au tableau de bord » ; ni Échap, ni le geste
+ * retour, ni un appui à côté ne la ferment.
+ *
+ * Focus initial sur la fenêtre elle-même (son titre et sa consigne sont lus),
+ * pas sur un contrôle : le fond se saisit au pavé, sans champ ; « Démarrer »
+ * ouvrirait sur une Entrée de trop avec un fond à zéro, qui fausserait l'écart
+ * du Z ; et la liste des entrepôts changerait de choix sous les caractères
+ * d'un scan (recherche par frappe).
+ */
 export function OuvrirCaisse({ pending, error, entrepots, onOuvrir }: OuvrirCaisseProps) {
     const t = useT();
+    const id = useId();
+    const gardeDouchette = useGardeDouchette();
     const [fond, setFond] = useState('');
     const defaut = entrepots.find((e) => e.is_default) ?? entrepots[0] ?? null;
     const [entrepotId, setEntrepotId] = useState<number | null>(defaut?.id ?? null);
 
     return (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-950/90 p-4 backdrop-blur">
+        <Surcouche forme="plein" sombre fermeture="bloquee" etiquettePar={`${id}-titre`} decritPar={`${id}-consigne`}>
             <div
                 className="my-auto w-full max-w-md rounded-3xl border border-white/10 bg-slate-900/90 p-6 text-center shadow-2xl shadow-emerald-500/10 sm:p-8"
                 style={{ animation: 'pos-pop 0.3s ease-out' }}
+                onKeyDownCapture={gardeDouchette}
             >
                 <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-400/10 text-3xl shadow-[0_0_40px_rgba(52,211,153,0.2)]">
                     🔓
                 </div>
-                <h2 className="mt-4 text-2xl font-bold text-white">{t('Ouvrir la caisse')}</h2>
-                <p className="mt-1 text-sm text-slate-400">
+                <h2 id={`${id}-titre`} className="mt-4 text-2xl font-bold text-white">
+                    {t('Ouvrir la caisse')}
+                </h2>
+                <p id={`${id}-consigne`} className="mt-1 text-sm text-slate-400">
                     Saisissez le fond de caisse (espèces présentes dans le tiroir).
                 </p>
 
-                {error && (
-                    <div className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-                        {error}
-                    </div>
-                )}
+                {/* Présente dès l'ouverture, seul son texte change : une région
+                    qui naît avec son message n'est pas lue partout (VoiceOver).
+                    Le focus est resté sur « Démarrer la session », qui ne se
+                    désactive plus pendant l'envoi. */}
+                <div role="alert">
+                    {error && (
+                        <p className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</p>
+                    )}
+                </div>
 
                 {entrepots.length > 1 && (
-                    <div className="mt-6 text-left">
-                        <label className="mb-1 block text-xs uppercase tracking-widest text-slate-500">
+                    <div className="mt-6 text-start">
+                        <label
+                            htmlFor={`${id}-entrepot`}
+                            className="mb-1 block text-xs uppercase tracking-widest text-slate-500"
+                        >
                             {t('Entrepôt de la caisse')}
                         </label>
                         <select
+                            id={`${id}-entrepot`}
                             value={entrepotId ?? ''}
                             onChange={(e) => setEntrepotId(e.target.value ? Number(e.target.value) : null)}
                             className="h-12 w-full rounded-2xl border border-white/10 bg-black/40 px-4 text-sm text-white outline-none focus:border-emerald-400/50"
@@ -78,10 +111,14 @@ export function OuvrirCaisse({ pending, error, entrepots, onOuvrir }: OuvrirCais
                     <Numpad value={fond} onChange={setFond} />
                 </div>
 
+                {/* `aria-disabled` et non `disabled` pendant l'envoi : un bouton
+                    désactivé perd le focus (<body>, et le refus n'est plus lu
+                    depuis là). Le second appui est écarté ici. */}
                 <button
-                    onClick={() => onOuvrir(fond === '' ? 0 : parseFloat(fond), entrepotId)}
-                    disabled={pending}
-                    className="mt-5 h-14 w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-base font-bold uppercase tracking-widest text-slate-950 shadow-[0_0_40px_rgba(16,185,129,0.35)] transition active:scale-[0.98] disabled:opacity-40"
+                    type="button"
+                    onClick={() => !pending && onOuvrir(fond === '' ? 0 : parseFloat(fond), entrepotId)}
+                    aria-disabled={pending || undefined}
+                    className="mt-5 h-14 w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-base font-bold uppercase tracking-widest text-slate-950 shadow-[0_0_40px_rgba(16,185,129,0.35)] transition active:scale-[0.98] aria-disabled:cursor-wait aria-disabled:opacity-40"
                 >
                     {pending ? 'Ouverture…' : 'Démarrer la session'}
                 </button>
@@ -93,7 +130,7 @@ export function OuvrirCaisse({ pending, error, entrepots, onOuvrir }: OuvrirCais
                     {t('← Retour au tableau de bord')}
                 </Link>
             </div>
-        </div>
+        </Surcouche>
     );
 }
 
@@ -110,8 +147,16 @@ interface FermerCaisseProps {
     onCancel: () => void;
 }
 
+/**
+ * Annulable : « Continuer la vente », Échap et le geste retour ramènent à la
+ * caisse ; un appui à côté de la carte ne fait rien (le comptage saisi au pavé
+ * serait perdu). Focus initial sur « Continuer la vente », le choix sûr :
+ * clôturer met fin à la session.
+ */
 export function FermerCaisse({ session, rapport, pending, error, onFermer, onCancel }: FermerCaisseProps) {
     const t = useT();
+    const id = useId();
+    const gardeDouchette = useGardeDouchette();
     const [compte, setCompte] = useState('');
 
     const theorique = parseFloat(rapport.especes_theorique);
@@ -119,19 +164,31 @@ export function FermerCaisse({ session, rapport, pending, error, onFermer, onCan
     const ecart = compteNum === null ? null : Math.round((compteNum - theorique) * 100) / 100;
 
     return (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-950/90 p-4 backdrop-blur">
+        <Surcouche
+            forme="plein"
+            sombre
+            fermeture="echap"
+            onFermer={onCancel}
+            // « Clôture de caisse — Z » suivi du code de la session.
+            etiquettePar={`${id}-titre ${id}-code`}
+        >
             <div
                 className="my-auto w-full max-w-2xl rounded-3xl border border-white/10 bg-slate-900/90 p-4 shadow-2xl shadow-emerald-500/10 sm:p-6"
                 style={{ animation: 'pos-pop 0.25s ease-out' }}
+                onKeyDownCapture={gardeDouchette}
             >
                 <div className="flex items-start justify-between">
                     <div>
-                        <div className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-400">
+                        <div id={`${id}-titre`} className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-400">
                             {t('Clôture de caisse — Z')}
                         </div>
-                        <h2 className="mt-1 text-2xl font-bold text-white">{session.code}</h2>
+                        <h2 id={`${id}-code`} className="mt-1 text-2xl font-bold text-white">
+                            {session.code}
+                        </h2>
                     </div>
                     <button
+                        type="button"
+                        data-autofocus
                         onClick={onCancel}
                         className="rounded-xl border border-white/10 px-4 py-2 text-sm text-slate-300 transition hover:bg-white/[0.06]"
                     >
@@ -139,11 +196,15 @@ export function FermerCaisse({ session, rapport, pending, error, onFermer, onCan
                     </button>
                 </div>
 
-                {error && (
-                    <div className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-                        {error}
-                    </div>
-                )}
+                {/* Présente dès l'ouverture, seul son texte change : une région
+                    qui naît avec son message n'est pas lue partout (VoiceOver).
+                    Le focus est resté sur « Clôturer la session », qui ne se
+                    désactive plus pendant l'envoi. */}
+                <div role="alert">
+                    {error && (
+                        <p className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</p>
+                    )}
+                </div>
 
                 <div className="mt-5 grid gap-6 md:grid-cols-2">
                     {/* Récap Z */}
@@ -225,17 +286,22 @@ export function FermerCaisse({ session, rapport, pending, error, onFermer, onCan
                             <Numpad value={compte} onChange={setCompte} />
                         </div>
 
+                        {/* Pendant l'envoi : `aria-disabled`, pour garder le focus
+                            (voir « Démarrer la session ») ; `disabled` reste tant
+                            que rien n'est compté. */}
                         <button
-                            onClick={() => compteNum !== null && onFermer(compteNum)}
-                            disabled={pending || compteNum === null}
-                            className="mt-4 h-14 w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-base font-bold uppercase tracking-widest text-slate-950 shadow-[0_0_40px_rgba(16,185,129,0.35)] transition active:scale-[0.98] disabled:opacity-30"
+                            type="button"
+                            onClick={() => !pending && compteNum !== null && onFermer(compteNum)}
+                            disabled={compteNum === null}
+                            aria-disabled={pending || undefined}
+                            className="mt-4 h-14 w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-base font-bold uppercase tracking-widest text-slate-950 shadow-[0_0_40px_rgba(16,185,129,0.35)] transition active:scale-[0.98] disabled:opacity-30 aria-disabled:cursor-wait aria-disabled:opacity-30"
                         >
                             {pending ? 'Clôture…' : 'Clôturer la session'}
                         </button>
                     </div>
                 </div>
             </div>
-        </div>
+        </Surcouche>
     );
 }
 
@@ -249,23 +315,35 @@ interface SessionFermeeProps {
     onNouvelleSession: () => void;
 }
 
+/**
+ * BLOQUANTE jusqu'à « Nouvelle session » (ou le retour au tableau de bord) :
+ * le rapport du Z ne disparaît pas sur un Échap ou un appui à côté. Focus
+ * initial sur « Nouvelle session ».
+ */
 export function SessionFermee({ session, rapport, onNouvelleSession }: SessionFermeeProps) {
     const t = useT();
+    const id = useId();
+    const gardeDouchette = useGardeDouchette();
     const ecart = session.ecart === null ? 0 : parseFloat(session.ecart);
 
     return (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-950/95 p-4 backdrop-blur">
+        <Surcouche forme="plein" sombre fermeture="bloquee" etiquettePar={`${id}-titre`} decritPar={`${id}-code`}>
             <div
                 className="my-auto w-full max-w-md rounded-3xl border border-white/10 bg-slate-900/90 p-6 text-center shadow-2xl sm:p-8"
                 style={{ animation: 'pos-pop 0.3s ease-out' }}
+                onKeyDownCapture={gardeDouchette}
             >
                 <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-400/10 text-3xl">
                     🔒
                 </div>
-                <h2 className="mt-4 text-2xl font-bold text-white">{t('Caisse clôturée')}</h2>
-                <p className="mt-1 text-sm text-slate-400">{session.code}</p>
+                <h2 id={`${id}-titre`} className="mt-4 text-2xl font-bold text-white">
+                    {t('Caisse clôturée')}
+                </h2>
+                <p id={`${id}-code`} className="mt-1 text-sm text-slate-400">
+                    {session.code}
+                </p>
 
-                <div className="mt-6 space-y-2 rounded-2xl border border-white/10 bg-black/30 p-4 text-left tabular-nums">
+                <div className="mt-6 space-y-2 rounded-2xl border border-white/10 bg-black/30 p-4 text-start tabular-nums">
                     <div className="flex justify-between text-sm text-slate-400">
                         <span>Tickets</span>
                         <span className="text-white">{rapport.tickets}</span>
@@ -299,6 +377,8 @@ export function SessionFermee({ session, rapport, onNouvelleSession }: SessionFe
 
                 <div className="mt-6 flex flex-col gap-2">
                     <button
+                        type="button"
+                        data-autofocus
                         onClick={onNouvelleSession}
                         className="h-12 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 font-bold uppercase tracking-widest text-slate-950 transition active:scale-[0.98]"
                     >
@@ -312,6 +392,6 @@ export function SessionFermee({ session, rapport, onNouvelleSession }: SessionFe
                     </Link>
                 </div>
             </div>
-        </div>
+        </Surcouche>
     );
 }
