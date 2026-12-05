@@ -168,6 +168,23 @@ export default function TresoreriePage() {
         });
     };
 
+    // « Créer › Nouvelle dépense » (barre du haut) arrive ici avec
+    // `?nouvelle=depense` : le panneau de saisie s'ouvre, comme par le bouton
+    // « Dépense ». Le paramètre est aussitôt retiré (remplacé, pas empilé) —
+    // resté dans l'adresse, un rechargement ou un retour arrière rouvrirait
+    // une saisie qu'on a peut-être déjà enregistrée ou abandonnée. Sans le
+    // droit d'écrire, rien ne s'ouvre : la page reste en lecture.
+    const nouvelle = params.get('nouvelle');
+    useEffect(() => {
+        if (nouvelle === null) return;
+        if (nouvelle === 'depense' && gestion) {
+            setAvis(null);
+            setSaisie('depense');
+        }
+        remplacer({ nouvelle: null });
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- une fois par arrivée du paramètre
+    }, [nouvelle]);
+
     const position = useQuery({
         queryKey: ['tresorerie', 'position'],
         queryFn: async () => (await api.get<{ data: PositionTresorerie }>('/tresorerie/position', EN_FRANCAIS)).data.data,

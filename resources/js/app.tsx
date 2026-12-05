@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, RequireAuth } from '@/lib/auth';
 import { LangueProvider } from '@/lib/langue';
 import { ConfirmationProvider } from '@/components/Confirmation';
@@ -24,8 +24,6 @@ import Rejoindre from '@/pages/Rejoindre';
 import MotDePasseOublie from '@/pages/MotDePasseOublie';
 import Reinitialiser from '@/pages/Reinitialiser';
 import Profil from '@/pages/Profil';
-import Abonnement from '@/pages/abonnement/Abonnement';
-import Equipe from '@/pages/equipe/Equipe';
 import Superadmin from '@/pages/superadmin/Superadmin';
 import CategoriesProduit from '@/pages/catalogue/CategoriesProduit';
 import Tarifs from '@/pages/catalogue/Tarifs';
@@ -38,7 +36,7 @@ import ComptaPage from '@/pages/compta/ComptaPage';
 import CrmPage from '@/pages/crm/CrmPage';
 import OpportuniteDetail from '@/pages/crm/OpportuniteDetail';
 import Effets from '@/pages/effets/Effets';
-import Parametres from '@/pages/Parametres';
+import Reglages, { VersReglages } from '@/pages/reglages/Reglages';
 import PosPage from '@/pages/pos/PosPage';
 import Relances from '@/pages/relances/Relances';
 import StockPage from '@/pages/stock/StockPage';
@@ -50,6 +48,28 @@ import TiersEspace, { TiersAucunChoisi } from '@/pages/tiers/TiersEspace';
 import VenteDetail from '@/pages/ventes/VenteDetail';
 import VenteForm from '@/pages/ventes/VenteForm';
 import VentesList from '@/pages/ventes/VentesList';
+
+/*
+ * UNE CRÉATION EST TOUJOURS UN FORMULAIRE NEUF. React Router ne met aucune clé
+ * sur ses routes : passer de /catalogue/12 à /catalogue/nouveau (le bouton
+ * « Créer » de la barre du haut est sur toutes les pages, formulaires compris)
+ * garde la MÊME instance de ProduitForm, donc les champs du produit 12 — et
+ * l'enregistrement crée un doublon. Ces formulaires ne lisent leur état
+ * qu'au montage (useState initial, ou un effet sur la fiche chargée qui ne
+ * part jamais en création) : une clé propre à la création les remonte.
+ *
+ * Pour les ventes, la clé suit aussi les paramètres : de « Nouveau devis » à
+ * « Nouvelle facture », seule la requête change (?type=), et le type n'est lu
+ * qu'au montage — on enregistrerait un devis en croyant faire une facture.
+ * VenteForm ne réécrit jamais sa propre adresse : cette clé ne le remonte pas
+ * en pleine saisie. Pas de key={pathname} sur l'<Outlet> du Layout : l'espace
+ * tiers y perdrait sa liste à chaque fiche ouverte.
+ */
+function VenteFormNouveau() {
+    const { search } = useLocation();
+
+    return <VenteForm key={`nouveau${search}`} />;
+}
 
 const queryClient = new QueryClient({
     defaultOptions: {
@@ -135,7 +155,7 @@ function App() {
                              * une colonne. Les routes statiques l'emportent sur
                              * `:id` : « nouveau » n'est jamais lu comme un identifiant.
                              */}
-                            <Route path="/tiers/nouveau" element={<TiersForm />} />
+                            <Route path="/tiers/nouveau" element={<TiersForm key="nouveau" />} />
                             <Route path="/tiers/:id/modifier" element={<TiersForm />} />
                             <Route path="/tiers" element={<TiersEspace />}>
                                 <Route index element={<TiersAucunChoisi />} />
@@ -146,14 +166,14 @@ function App() {
                             <Route path="/catalogue" element={<ProduitsList />} />
                             <Route path="/catalogue/categories" element={<CategoriesProduit />} />
                             <Route path="/catalogue/tarifs" element={<Tarifs />} />
-                            <Route path="/catalogue/nouveau" element={<ProduitForm />} />
+                            <Route path="/catalogue/nouveau" element={<ProduitForm key="nouveau" />} />
                             <Route path="/catalogue/:id" element={<ProduitForm />} />
                             <Route path="/ventes" element={<VentesList />} />
-                            <Route path="/ventes/nouveau" element={<VenteForm />} />
+                            <Route path="/ventes/nouveau" element={<VenteFormNouveau />} />
                             <Route path="/ventes/:id" element={<VenteDetail />} />
                             <Route path="/ventes/:id/modifier" element={<VenteForm />} />
                             <Route path="/achats" element={<AchatsList />} />
-                            <Route path="/achats/nouveau" element={<AchatForm />} />
+                            <Route path="/achats/nouveau" element={<AchatForm key="nouveau" />} />
                             <Route path="/achats/:id" element={<AchatDetail />} />
                             <Route path="/achats/:id/modifier" element={<AchatForm />} />
                             <Route path="/stock" element={<StockPage />} />
@@ -163,11 +183,14 @@ function App() {
                             <Route path="/effets" element={<Effets />} />
                             <Route path="/compta" element={<ComptaPage />} />
                             <Route path="/tresorerie" element={<TresoreriePage />} />
-                            <Route path="/equipe" element={<Equipe />} />
                             <Route path="/superadmin" element={<Superadmin />} />
                             <Route path="/profil" element={<Profil />} />
-                            <Route path="/abonnement" element={<Abonnement />} />
-                            <Route path="/parametres" element={<Parametres />} />
+                            {/* Paramètres, Équipe et Abonnement : trois onglets d'une
+                                même page. Les anciennes adresses y mènent toujours. */}
+                            <Route path="/reglages" element={<Reglages />} />
+                            <Route path="/parametres" element={<VersReglages onglet="parametres" />} />
+                            <Route path="/equipe" element={<VersReglages onglet="equipe" />} />
+                            <Route path="/abonnement" element={<VersReglages onglet="abonnement" />} />
                         </Route>
                         <Route path="*" element={<Navigate to="/" replace />} />
                     </Routes>

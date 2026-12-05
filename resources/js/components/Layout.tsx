@@ -1,148 +1,251 @@
-import { useCallback, useEffect, useId, useState, type MouseEvent } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
-import { useFeatures } from '@/lib/features';
-import { useT } from '@/lib/langue';
+import { useLangue, useT } from '@/lib/langue';
+import FilAriane, { useMaillons } from '@/components/FilAriane';
+import Icone from '@/components/Icones';
+import MenuDeroulant, { type ElementMenu } from '@/components/MenuDeroulant';
+import RechercheGlobale from '@/components/RechercheGlobale';
 import SelecteurLangue from '@/components/SelecteurLangue';
-import Surcouche from '@/components/Surcouche';
+import Surcouche, { dialogueOuvert } from '@/components/Surcouche';
 import { MEDIA_LG, useMediaQuery } from '@/lib/useMediaQuery';
 import { NOM_APPLICATION } from '@/lib/marque';
+import {
+    filtrerGroupes,
+    GROUPES,
+    PIED,
+    positionCourante,
+    TOUS_LES_GROUPES,
+    useVisibilite,
+    type EntreeMenu,
+    type GroupeMenu,
+    type NoeudMenu,
+    type Position,
+} from '@/lib/navigation';
 
-interface MenuLeaf {
-    to: string;
-    label: string;
-    icon?: string;
-    /** Domaine de permission requis (lecture). Absent = visible par tous. */
-    domain?: string;
-    /** Écriture requise sur le domaine (ex. gestion d'équipe, paramètres). */
-    write?: boolean;
-    /** Feature flag requis (module activable). */
-    feature?: 'crm' | 'relances' | 'effets';
-    /** Module non encore livré. */
-    soon?: boolean;
-    /** Réservé au superadmin plateforme. */
-    superadmin?: boolean;
-    /** Enfant par défaut : actif quand aucun paramètre de requête n'est présent. */
-    def?: boolean;
+/*
+ * LES COULEURS DE LA BARRE, celles de la maquette validée. Écrites en entier
+ * dans chaque classe (Tailwind ne voit que les classes littérales) ; rappel
+ * des contrastes sur le fond #0E1A26 : texte #C6D0DB ≈ 11:1, titres de
+ * groupe #7F93A8 ≈ 6:1, filet #10B981 ≈ 7:1 (au-delà des 3:1 d'un repère
+ * non textuel).
+ */
+// `pointer-coarse:min-h-11!` (44 px au doigt) est marqué important : le plancher
+// tactile de app.css (40 px sur tout <button>) est hors couche, et l'emporte
+// sinon sur n'importe quelle classe utilitaire.
+const ENTREE =
+    'relative flex min-h-10 w-full items-center gap-3 rounded-md px-3 py-2 text-start text-sm transition-colors pointer-coarse:min-h-11! focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#10B981]';
+const ENTREE_REPOS = 'text-[#C6D0DB] hover:bg-[#18293A] hover:text-white';
+/**
+ * L'entrée courante : fond, texte blanc ET un filet de 3 px sur le bord de
+ * DÉBUT (à droite en arabe, par `start-0`) — la couleur seule ne suffit pas à
+ * la désigner (WCAG 1.4.1). En couleurs forcées, le fond disparaît : le filet
+ * est alors redessiné dans la couleur du texte du système.
+ */
+const ENTREE_COURANTE =
+    'bg-[#0B3D33] font-medium text-white before:absolute before:inset-y-1.5 before:start-0 before:w-0.75 before:rounded-full before:bg-[#10B981] before:forced-color-adjust-none forced-colors:before:bg-[CanvasText]';
+
+/**
+ * Le raccourci de la recherche, celui de LA plateforme : ⌘ K sur Mac, Ctrl K
+ * ailleurs — jamais les deux. Sur Mac, Ctrl K est un raccourci d'édition des
+ * champs texte (effacer jusqu'à la fin de la ligne) : l'intercepter casserait
+ * la saisie partout. Ailleurs, Meta est la touche Windows, laissée au système.
+ */
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+const RACCOURCI = MAC ? '⌘ K' : 'Ctrl K';
+const RACCOURCI_ARIA = MAC ? 'Meta+K' : 'Control+K';
+
+/** Initiales d'une personne, pour la pastille de la barre du haut. */
+function initiales(nom: string | undefined): string {
+    const mots = (nom ?? '').trim().split(/\s+/).filter(Boolean);
+
+    return (
+        mots
+            .slice(0, 2)
+            .map((m) => m.charAt(0).toUpperCase())
+            .join('') || '?'
+    );
 }
 
-interface MenuNode extends Omit<MenuLeaf, 'to'> {
-    to?: string;
-    /** Sous-entrées (sous-menu dépliable). */
-    children?: MenuLeaf[];
+/**
+ * aria-current d'une entrée feuille du menu, selon la position courante.
+ * Comparée par son ADRESSE, pas par identité d'objet : le menu affiché est une
+ * copie filtrée par les droits (filtrerGroupes), la position est lue sur
+ * l'original.
+ */
+function marque(position: Position | null, entree: EntreeMenu): 'page' | 'true' | undefined {
+    if (position?.entree?.to !== entree.to) return undefined;
+
+    return position.nature === 'page' ? 'page' : 'true';
 }
 
-interface MenuGroup {
-    title: string;
-    items: MenuNode[];
+/**
+ * Le menu, identique dans la barre latérale (bureau) et dans le tiroir
+ * (téléphone) : mêmes groupes, mêmes droits, même entrée courante.
+ *
+ * Navigation de site (guide « navbar ») : des LIENS dans l'ordre de
+ * tabulation, pas un menu ARIA à flèches. Les sous-menus sont des
+ * « disclosures » : un vrai <button type="button"> avec aria-expanded et
+ * aria-controls, suivi de sa liste — ouverts d'office quand une de leurs
+ * pages est affichée, et que l'utilisateur peut refermer.
+ */
+function MenuPrincipal({
+    groupes,
+    pied,
+    position,
+    ouverts,
+    basculer,
+    onClick,
+}: {
+    groupes: GroupeMenu[];
+    pied: GroupeMenu[];
+    position: Position | null;
+    ouverts: Record<string, boolean>;
+    basculer: (cle: string, ouvert: boolean) => void;
+    onClick?: (e: MouseEvent<HTMLElement>) => void;
+}) {
+    const t = useT();
+    const { dir } = useLangue();
+    const base = useId();
+
+    const feuille = (m: EntreeMenu, enfant = false) => {
+        if (m.soon) {
+            // Non cliquable : ce n'est pas un lien, juste une annonce.
+            return (
+                <li key={m.label}>
+                    <span className={`${ENTREE} cursor-default text-[#7F93A8]`}>
+                        {m.icone && <Icone nom={m.icone} />}
+                        <span className="min-w-0 flex-1 truncate">{t(m.label)}</span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[0.6875rem] text-[#9FB0C2]">{t('bientôt')}</span>
+                    </span>
+                </li>
+            );
+        }
+        const courant = marque(position, m);
+
+        return (
+            <li key={m.to}>
+                <Link
+                    to={m.to}
+                    aria-current={courant}
+                    className={`${ENTREE} ${enfant ? 'min-h-9 py-1.5' : ''} ${courant ? ENTREE_COURANTE : ENTREE_REPOS}`}
+                >
+                    {m.icone && <Icone nom={m.icone} />}
+                    <span className="min-w-0 flex-1 truncate">{t(m.label)}</span>
+                </Link>
+            </li>
+        );
+    };
+
+    const noeud = (item: NoeudMenu) => {
+        if (!item.children) return feuille(item as EntreeMenu);
+
+        // Par le libellé, pour la même raison que marque().
+        const contientCourant = position?.parent?.label === item.label;
+        const ouvert = ouverts[item.label] ?? contientCourant;
+        // Quand aucune entrée visible ne porte la page — sous-menu replié, ou
+        // page sans entrée à elle (une fiche de vente : l'adresse ne dit pas
+        // si c'est un devis ou une facture) —, c'est le bouton du sous-menu
+        // qui porte la marque entière, filet compris : sans quoi seul le
+        // blanc du texte (≈ 1.6:1 avec le reste du menu) dirait où l'on est.
+        const marqueParent = contientCourant && (!ouvert || !position?.entree);
+        const idListe = `${base}-${item.label}`;
+
+        return (
+            <li key={item.label}>
+                <button
+                    type="button"
+                    aria-expanded={ouvert}
+                    aria-controls={idListe}
+                    aria-current={marqueParent ? 'true' : undefined}
+                    onClick={() => basculer(item.label, !ouvert)}
+                    className={`${ENTREE} ${
+                        marqueParent ? ENTREE_COURANTE : contientCourant ? 'text-white hover:bg-[#18293A]' : ENTREE_REPOS
+                    }`}
+                >
+                    {item.icone && <Icone nom={item.icone} />}
+                    <span className="min-w-0 flex-1 truncate">{t(item.label)}</span>
+                    {/* Fermé, le chevron montre la suite de la ligne (la gauche en
+                        arabe : l'icône se retourne d'elle-même) ; ouvert, il
+                        pointe vers le bas — un quart de tour dans le sens qui y
+                        mène, donc l'inverse en arabe. */}
+                    <Icone
+                        nom="chevron-fin"
+                        className={`size-4 text-[#7F93A8] transition-transform motion-reduce:transition-none ${
+                            ouvert ? (dir === 'rtl' ? '-rotate-90' : 'rotate-90') : ''
+                        }`}
+                    />
+                </button>
+                <ul id={idListe} hidden={!ouvert} className="ms-5 mt-0.5 space-y-0.5 border-s border-white/10 ps-2">
+                    {item.children.map((c) => feuille(c, true))}
+                </ul>
+            </li>
+        );
+    };
+
+    const groupe = (g: GroupeMenu, i: number) => {
+        const idTitre = `${base}-groupe-${i}`;
+
+        return (
+            <div key={g.titre ?? `groupe-${i}`} className={g.titre ? 'pt-4' : ''}>
+                {g.titre && (
+                    <p
+                        id={idTitre}
+                        // Majuscules espacées en français ; l'arabe n'a pas de
+                        // capitales, et l'espacement y briserait la liaison des lettres.
+                        className={`px-3 pb-1.5 text-[0.71875rem] font-semibold text-[#7F93A8] ${
+                            dir === 'rtl' ? '' : 'uppercase tracking-[0.08em]'
+                        }`}
+                    >
+                        {t(g.titre)}
+                    </p>
+                )}
+                <ul aria-labelledby={g.titre ? idTitre : undefined} className="space-y-0.5">
+                    {g.items.map(noeud)}
+                </ul>
+            </div>
+        );
+    };
+
+    return (
+        <nav aria-label={t('Menu principal')} onClick={onClick} className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">{groupes.map(groupe)}</div>
+            {pied.length > 0 && <div className="border-t border-white/10 px-3 py-2">{pied.map(groupe)}</div>}
+        </nav>
+    );
 }
-
-const GROUPS: MenuGroup[] = [
-    {
-        title: 'Général',
-        items: [
-            { to: '/dashboard', label: 'Tableau de bord', icon: '▦' },
-            // Le domaine est `stock` : les deux requêtes structurantes de
-            // l'écran (produits, dépôts) en sont. Tous les rôles ont au moins
-            // `stock: read`, l'entrée est donc visible de tous — mais la garde
-            // reste explicite, pour qu'un futur rôle sans stock ne voie ni
-            // l'entrée ni un 403.
-            { to: '/pilotage', label: 'Suivi', icon: '🎯', domain: 'stock' },
-        ],
-    },
-    {
-        title: 'Commercial',
-        items: [
-            { to: '/tiers', label: 'Tiers', icon: '👥', domain: 'tiers' },
-            { to: '/adhesions', label: 'Adhésions portail', icon: '🤝', domain: 'tiers' },
-            {
-                label: 'Catalogue',
-                icon: '📦',
-                domain: 'catalogue',
-                children: [
-                    { to: '/catalogue', label: 'Produits & services', domain: 'catalogue' },
-                    { to: '/catalogue/categories', label: 'Catégories', domain: 'catalogue' },
-                    { to: '/catalogue/tarifs', label: 'Tarifs & prix gros', domain: 'catalogue' },
-                ],
-            },
-            {
-                label: 'Ventes',
-                icon: '🧾',
-                domain: 'ventes',
-                children: [
-                    { to: '/ventes?type=devis', label: 'Devis', domain: 'ventes', def: true },
-                    { to: '/ventes?type=commande', label: 'Commandes', domain: 'ventes' },
-                    { to: '/ventes?type=bon_livraison', label: 'Bons de livraison', domain: 'ventes' },
-                    { to: '/ventes?type=facture', label: 'Factures', domain: 'ventes' },
-                    { to: '/ventes?type=avoir', label: 'Avoirs', domain: 'ventes' },
-                ],
-            },
-            { to: '/caisse', label: 'Caisse (POS)', icon: '💳', domain: 'pos' },
-            { to: '/crm', label: 'CRM', icon: '📈', domain: 'crm', feature: 'crm' },
-            { to: '/relances', label: 'Relances', icon: '📨', domain: 'relances', feature: 'relances' },
-        ],
-    },
-    {
-        title: 'Achats & Stock',
-        items: [
-            { to: '/achats', label: 'Achats', icon: '🛒', domain: 'achats' },
-            { to: '/stock', label: 'Stock', icon: '🏬', domain: 'stock' },
-        ],
-    },
-    {
-        title: 'Finance',
-        items: [
-            {
-                label: 'Comptabilité',
-                icon: '⚖',
-                domain: 'compta',
-                children: [
-                    { to: '/compta?section=ecritures', label: 'Écritures', domain: 'compta', def: true },
-                    { to: '/compta?section=balance', label: 'Balance', domain: 'compta' },
-                    { to: '/compta?section=balance-agee', label: 'Balance âgée', domain: 'compta' },
-                    { to: '/compta?section=rapprochement', label: 'Rapprochement bancaire', domain: 'compta' },
-                    { to: '/compta?section=etats', label: 'Bilan / CPC', domain: 'compta' },
-                    { to: '/compta?section=tva', label: 'État TVA', domain: 'compta' },
-                    { to: '/compta?section=immobilisations', label: 'Immobilisations', domain: 'compta' },
-                    { to: '/compta?section=cloture', label: 'Clôture', domain: 'compta' },
-                    { to: '/compta?section=plan', label: 'Plan comptable', domain: 'compta' },
-                ],
-            },
-            // Banques et caisses : une lecture du grand livre, sous le domaine
-            // compta (pas de domaine propre), comme le serveur.
-            { to: '/tresorerie', label: 'Trésorerie', icon: '🏦', domain: 'compta' },
-            { to: '/effets', label: 'Effets (LCN)', icon: '📜', domain: 'effets', feature: 'effets' },
-        ],
-    },
-    {
-        title: 'Projets & RH',
-        items: [{ to: '/rh', label: 'RH & Projets', icon: '🗂', soon: true }],
-    },
-    {
-        title: 'Administration',
-        items: [
-            { to: '/equipe', label: 'Équipe', icon: '🧑‍🤝‍🧑', domain: 'equipe', write: true },
-            { to: '/abonnement', label: 'Mon abonnement', icon: '💠' },
-            { to: '/superadmin', label: 'Plateforme', icon: '🛡', superadmin: true },
-            { to: '/parametres', label: 'Paramètres', icon: '⚙', domain: 'parametres', write: true },
-        ],
-    },
-];
-
-const LINK_BASE = 'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition';
 
 export default function Layout() {
     const { user, tenant, logout, can } = useAuth();
-    const { features } = useFeatures();
     const t = useT();
     const navigate = useNavigate();
     const location = useLocation();
-    const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({});
+    const visible = useVisibilite();
+    const maillons = useMaillons();
+    const [ouverts, setOuverts] = useState<Record<string, boolean>>({});
     const [menuMobile, setMenuMobile] = useState(false);
+    const [recherche, setRecherche] = useState(false);
     const large = useMediaQuery(MEDIA_LG);
     const base = useId();
     const idTiroir = `${base}-tiroir`;
     const idNomTiroir = `${base}-tiroir-nom`;
+    const idLangue = `${base}-langue`;
+    const boutonMenu = useRef<HTMLButtonElement>(null);
+    const boutonRecherche = useRef<HTMLButtonElement>(null);
+
+    const groupes = filtrerGroupes(GROUPES, visible);
+    const pied = filtrerGroupes([PIED], visible);
+    const position = positionCourante(TOUS_LES_GROUPES, location.pathname, location.search);
+    // Sur téléphone, le titre de l'en-tête. Sur une fiche, une création, une
+    // modification, le dernier maillon seul (« Fiche ») ne dit pas de quoi :
+    // il est précédé de son entrée (« Tiers · Fiche », « Ventes · Création »).
+    const dernier = maillons[maillons.length - 1];
+    const avantDernier = maillons[maillons.length - 2];
+    const titrePage = !dernier
+        ? NOM_APPLICATION
+        : position?.nature === 'section' && avantDernier
+          ? `${t(avantDernier.label)} · ${t(dernier.label)}`
+          : t(dernier.label);
 
     // Passé au palier `lg` tiroir ouvert (tablette tournée, fenêtre élargie) :
     // la barre latérale prend le relais et le tiroir est démonté. Sans cette
@@ -155,6 +258,51 @@ export default function Layout() {
     useEffect(() => {
         setMenuMobile(false);
     }, [location.pathname, location.search]);
+
+    // Le titre de l'onglet suit la page (une application d'une seule page ne
+    // change pas de document : sans ceci, dix onglets ouverts portaient le
+    // même nom, et un lecteur d'écran n'annonçait rien en changeant d'écran).
+    // Rendu à la sortie de l'application (déconnexion, caisse plein écran).
+    useEffect(() => {
+        const avant = document.title;
+
+        return () => {
+            document.title = avant;
+        };
+    }, []);
+    // Les deux derniers maillons, du plus précis au plus large : « Fiche ·
+    // Tiers », « Équipe · Réglages » — « Fiche » seul ne dirait pas de quoi.
+    // Hors des fiches, seulement des pages (pas « Balance · Comptabilité »,
+    // un sous-menu) ; sur une fiche, le maillon d'avant même s'il n'est pas
+    // une page : « Fiche · Ventes », Ventes étant le sous-menu des pièces.
+    const titreDocument = (position?.nature === 'section' ? maillons : maillons.filter((m) => m.to))
+        .slice(-2)
+        .reverse()
+        .map((m) => t(m.label))
+        .join(' · ');
+    useEffect(() => {
+        document.title = titreDocument ? `${titreDocument} — ${NOM_APPLICATION}` : NOM_APPLICATION;
+    }, [titreDocument]);
+
+    // Ctrl K (⌘ K sur Mac, et seulement lui : voir MAC) ouvre la recherche, d'où qu'on soit dans l'ERP.
+    // Écouté sur `window` : ignoré quand une autre fenêtre est ouverte (les
+    // touches frappées dedans remontent jusqu'ici). La caisse est hors de
+    // cette coquille : sa douchette et ses champs ne le voient jamais.
+    // `code` en plus de `key` : sur un clavier arabe, la touche K donne « ن ».
+    useEffect(() => {
+        const surTouche = (e: KeyboardEvent) => {
+            const k = e.key.toLowerCase() === 'k' || e.code === 'KeyK';
+            const modificateur = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+            if (!k || !modificateur || e.altKey || e.shiftKey || e.isComposing) return;
+            if (e.defaultPrevented || dialogueOuvert()) return;
+            // Sans quoi le navigateur place le curseur dans sa propre barre de recherche.
+            e.preventDefault();
+            setRecherche(true);
+        };
+        window.addEventListener('keydown', surTouche);
+
+        return () => window.removeEventListener('keydown', surTouche);
+    }, []);
 
     // Un lien du tiroir le referme aussi — même celui de la page en cours, qui
     // ne change pas l'adresse et que l'effet ci-dessus ne verrait donc pas. Un
@@ -181,271 +329,230 @@ export default function Layout() {
         });
     }, []);
 
-    // Un item/leaf est-il visible pour cet utilisateur ?
-    const isVisible = (m: MenuLeaf | MenuNode): boolean => {
-        if (m.superadmin) return Boolean(user?.is_superadmin);
-        if (m.soon) return true; // affiché grisé
-        if (m.feature && !features[m.feature]) return false;
-        if (m.domain && !can(m.domain, m.write ? 'write' : 'read')) return false;
-        return true;
-    };
-
-    // Un lien-enfant est actif si son chemin correspond, et — pour les liens à
-    // paramètre (ex. /ventes?type=facture) — si le paramètre courant correspond
-    // (ou s'il est absent et que l'enfant est le défaut).
-    const leafActive = (leaf: MenuLeaf): boolean => {
-        const [path, query] = leaf.to.split('?');
-        if (!query) {
-            return location.pathname === path; // exact, pour distinguer les enfants frères
-        }
-        if (location.pathname !== path) return false;
-        const [key, val] = query.split('=');
-        const current = new URLSearchParams(location.search).get(key);
-        return current === null ? Boolean(leaf.def) : current === val;
-    };
-
-    // Parent ouvert si un enfant est actif, ou si on est sur une sous-route de l'un d'eux.
-    const childActive = (children: MenuLeaf[]) =>
-        children.some((c) => leafActive(c) || location.pathname.startsWith(c.to.split('?')[0] + '/'));
-
     const handleLogout = async () => {
         await logout();
         navigate('/login');
     };
 
-    const renderLeaf = (m: MenuLeaf) =>
-        m.soon ? (
-            <div
-                key={m.label}
-                className={`${LINK_BASE} text-slate-500`}
-                title={t('Module à venir')}
-            >
-                {m.icon && <span aria-hidden>{m.icon}</span>}
-                {t(m.label)}
-                <span className="ms-auto rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide">
-                    {t('bientôt')}
-                </span>
+    // Ouverte depuis le tiroir, la recherche le remplace : deux fenêtres
+    // modales empilées sur un téléphone, c'est une de trop. Le tiroir se
+    // ferme (focus rendu au ☰) PUIS la recherche s'ouvre dans le même rendu —
+    // c'est donc au ☰ qu'elle rendra le focus.
+    const ouvrirRecherche = () => {
+        setMenuMobile(false);
+        setRecherche(true);
+    };
+
+    // Le bouton « Créer » : seulement ce que les droits permettent, vers les
+    // écrans de création existants. La dépense s'ouvre sur la trésorerie, qui
+    // lit `?nouvelle=depense` et ouvre son propre panneau de saisie.
+    const creations: ElementMenu[] = [
+        ...(can('ventes', 'write')
+            ? [
+                  { genre: 'lien', cle: 'facture', libelle: t('Nouvelle facture'), vers: '/ventes/nouveau?type=facture' } as const,
+                  { genre: 'lien', cle: 'devis', libelle: t('Nouveau devis'), vers: '/ventes/nouveau?type=devis' } as const,
+              ]
+            : []),
+        ...(can('compta', 'write')
+            ? [{ genre: 'lien', cle: 'depense', libelle: t('Nouvelle dépense'), vers: '/tresorerie?nouvelle=depense' } as const]
+            : []),
+        { genre: 'separateur', cle: 'sep' },
+        ...(can('tiers', 'write') ? [{ genre: 'lien', cle: 'tiers', libelle: t('Nouveau tiers'), vers: '/tiers/nouveau' } as const] : []),
+        ...(can('catalogue', 'write')
+            ? [{ genre: 'lien', cle: 'produit', libelle: t('Nouveau produit'), vers: '/catalogue/nouveau' } as const]
+            : []),
+    ];
+
+    const boutonRechercher = (
+        <button
+            ref={boutonRecherche}
+            type="button"
+            onClick={ouvrirRecherche}
+            aria-keyshortcuts={RACCOURCI_ARIA}
+            className="flex min-h-10 w-full items-center gap-2.5 rounded-md border border-white/10 bg-white/5 px-3 text-start text-sm text-[#9FB0C2] transition-colors hover:bg-[#18293A] hover:text-white focus-visible:outline-2 focus-visible:outline-[#10B981] pointer-coarse:min-h-11!"
+        >
+            <Icone nom="recherche" />
+            <span className="min-w-0 flex-1 truncate">{t('Rechercher, aller à…')}</span>
+            {/* Sans clavier physique (téléphone, tablette), le raccourci ne dit rien. */}
+            <kbd aria-hidden="true" className="rounded border border-white/15 px-1.5 py-0.5 font-sans text-[0.6875rem] text-[#7F93A8] pointer-coarse:hidden">
+                {RACCOURCI}
+            </kbd>
+        </button>
+    );
+
+    // La tête de la barre : pastille, nom de l'application, société.
+    const tete = (fermer?: ReactNode) => (
+        <div className="flex items-center gap-3 px-4 pb-3 pt-4">
+            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#059669] text-sm font-bold text-white">
+                {NOM_APPLICATION.charAt(0).toUpperCase()}
+            </span>
+            <div className="min-w-0 flex-1">
+                <p className="truncate text-[0.9375rem] font-semibold text-white">{NOM_APPLICATION}</p>
+                <p className="truncate text-xs text-[#9FB0C2]">{tenant?.name}</p>
             </div>
-        ) : (
-            <NavLink
-                key={m.to}
-                to={m.to}
-                end={m.to === '/dashboard' || m.to === '/catalogue'}
-                className={({ isActive }) =>
-                    `${LINK_BASE} ${
-                        isActive ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`
-                }
-            >
-                {m.icon && <span aria-hidden>{m.icon}</span>}
-                {t(m.label)}
-            </NavLink>
-        );
-
-    // Le nom de l'application et de la société, en tête du menu.
-    const marque = (
-        <div className="min-w-0">
-            <div className="text-lg font-semibold text-white">{NOM_APPLICATION}</div>
-            <div className="mt-0.5 truncate text-xs text-slate-400">{tenant?.name}</div>
+            {fermer}
         </div>
     );
 
-    // Le menu lui-même, identique dans la barre latérale et dans le tiroir.
-    const menu = (
-        <nav onClick={fermerSurLien} className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
-            {GROUPS.map((group) => {
-                // Un item à sous-menu n'est gardé que s'il a des enfants visibles.
-                const items = group.items
-                    .map((item) => ({
-                        item,
-                        children: item.children?.filter(isVisible) ?? null,
-                    }))
-                    .filter(({ item, children }) =>
-                        item.children ? (children?.length ?? 0) > 0 : isVisible(item),
-                    );
-
-                if (items.length === 0) return null;
-
-                return (
-                    <div key={group.title}>
-                        <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                            {t(group.title)}
-                        </div>
-                        <div className="space-y-1">
-                            {items.map(({ item, children }) => {
-                                // Item simple (lien direct).
-                                if (!item.children) {
-                                    return renderLeaf(item as MenuLeaf);
-                                }
-
-                                // Item avec sous-menu dépliable.
-                                const active = childActive(children!);
-                                const open = openMenus[item.label] ?? active;
-
-                                return (
-                                    <div key={item.label}>
-                                        <button
-                                            onClick={() =>
-                                                setOpenMenus((s) => ({ ...s, [item.label]: !open }))
-                                            }
-                                            className={`${LINK_BASE} w-full ${
-                                                active
-                                                    ? 'text-white'
-                                                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                                            }`}
-                                        >
-                                            {item.icon && <span aria-hidden>{item.icon}</span>}
-                                            {t(item.label)}
-                                            <span
-                                                // Fermé, le chevron pointe vers l'intérieur du
-                                                // texte : il se retourne donc en arabe.
-                                                className={`ms-auto text-xs transition-transform ${
-                                                    open ? 'rotate-90' : 'rtl:rotate-180'
-                                                }`}
-                                                aria-hidden
-                                            >
-                                                ›
-                                            </span>
-                                        </button>
-                                        {open && (
-                                            <div className="mt-1 space-y-1 border-s border-slate-800 ps-3">
-                                                {children!.map((c) => (
-                                                    <Link
-                                                        key={c.to}
-                                                        to={c.to}
-                                                        className={`block rounded-md px-3 py-1.5 text-sm transition ${
-                                                            leafActive(c)
-                                                                ? 'bg-emerald-600 text-white'
-                                                                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                                                        }`}
-                                                    >
-                                                        {t(c.label)}
-                                                    </Link>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-                );
-            })}
-        </nav>
-    );
-
-    const pied = (
-        <div className="flex items-center justify-between gap-2 border-t border-slate-800 px-5 py-4 text-xs text-slate-400">
-            <span>{t('ERP marocain multi-utilisateurs')}</span>
-            <SelecteurLangue sombre />
-        </div>
+    const barre = (fermer?: ReactNode, onClick?: (e: MouseEvent<HTMLElement>) => void) => (
+        <>
+            {tete(fermer)}
+            <div className="px-3 pb-2">{boutonRechercher}</div>
+            <MenuPrincipal
+                groupes={groupes}
+                pied={pied}
+                position={position}
+                ouverts={ouverts}
+                basculer={(cle, ouvert) => setOuverts((s) => ({ ...s, [cle]: ouvert }))}
+                onClick={onClick}
+            />
+            <div className="flex items-center justify-between gap-2 border-t border-white/10 px-4 py-3 text-xs text-[#7F93A8]">
+                <span id={idLangue}>{t('Langue')}</span>
+                <SelecteurLangue sombre complet etiquettePar={idLangue} />
+            </div>
+        </>
     );
 
     return (
         <div className="flex min-h-screen bg-slate-100">
+            {/* Lien d'évitement : au clavier, sauter la trentaine d'entrées du menu. */}
+            <a
+                href="#contenu"
+                onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById('contenu')?.focus();
+                }}
+                className="sr-only rounded-md bg-white px-3 py-2 text-sm font-medium text-emerald-800 shadow focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50"
+            >
+                {t('Aller au contenu')}
+            </a>
+
             {large ? (
                 /*
                  * Au bureau, collante et haute d'un écran, son menu défilant en
                  * dedans : dans le flux sans hauteur, elle s'allongeait avec le
-                 * menu (près de 950 px) et imposait cette hauteur à TOUTE page —
-                 * sur un portable de 800 px, l'espace tiers, taillé pour tenir
-                 * dans l'écran avec ses deux colonnes défilantes, glissait alors
-                 * d'un bloc sous l'en-tête. `shrink-0` la protège de
-                 * l'écrasement : en flex, `w-64` seul se laisse comprimer.
+                 * menu et imposait cette hauteur à TOUTE page — sur un portable
+                 * de 800 px, l'espace tiers, taillé pour tenir dans l'écran avec
+                 * ses deux colonnes défilantes, glissait alors d'un bloc sous
+                 * l'en-tête. `shrink-0` la protège de l'écrasement : en flex, la
+                 * largeur seule se laisse comprimer.
                  */
-                <aside className="sticky inset-y-0 start-0 z-40 flex h-screen w-64 shrink-0 flex-col bg-slate-900 text-slate-200">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">{marque}</div>
-                    {menu}
-                    {pied}
+                <aside className="sticky inset-y-0 start-0 z-40 flex h-dvh w-66 shrink-0 flex-col bg-[#0E1A26] text-[#C6D0DB] scheme-dark">
+                    {barre()}
                 </aside>
             ) : (
                 /*
-                 * Sous 1024 px, une colonne de 256 px laisserait 130 px à la page
+                 * Sous 1024 px, une colonne de 264 px laisserait 110 px à la page
                  * sur un téléphone : le menu devient un TIROIR, un <dialog>
                  * modal (guide « navigation-drawer ») — page inerte, Échap, voile
                  * et geste retour qui ferment, focus rendu au bouton ☰. Pas le
                  * thème `sombre` de la Surcouche : son voile presque opaque est
                  * celui de la caisse ; ici la page doit rester visible derrière,
                  * c'est ce qui dit qu'un toucher à côté la retrouve. Le fond
-                 * ardoise est donc posé sur le contenu, qui remplit le tiroir.
+                 * sombre est donc posé sur le contenu, qui remplit le tiroir.
                  */
                 menuMobile && (
-                    <Surcouche
-                        forme="tiroir"
-                        largeur="max-w-64"
-                        onFermer={() => setMenuMobile(false)}
-                        etiquettePar={idNomTiroir}
-                    >
-                        <div
-                            ref={glisser}
-                            id={idTiroir}
-                            className="flex h-full flex-col bg-slate-900 text-slate-200 scheme-dark"
-                        >
+                    <Surcouche forme="tiroir" largeur="max-w-72" onFermer={() => setMenuMobile(false)} etiquettePar={idNomTiroir}>
+                        <div ref={glisser} id={idTiroir} className="flex h-full flex-col bg-[#0E1A26] text-[#C6D0DB] scheme-dark">
                             {/* Le nom du tiroir pour les lecteurs d'écran : un
                                 élément `hidden` désigné par aria-labelledby est
                                 lu quand même, sans ajouter de titre à la page. */}
                             <span id={idNomTiroir} hidden>
                                 {t('Menu')}
                             </span>
-                            <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">
-                                {marque}
+                            {barre(
                                 <button
                                     type="button"
                                     data-autofocus
                                     onClick={() => setMenuMobile(false)}
-                                    className="-me-2 rounded-md p-2 text-slate-400 hover:text-white"
+                                    className="-me-2 grid size-10 shrink-0 place-items-center rounded-md text-[#9FB0C2] hover:bg-[#18293A] hover:text-white focus-visible:outline-2 focus-visible:outline-[#10B981] pointer-coarse:size-11"
                                     aria-label={t('Fermer')}
                                 >
-                                    ✕
-                                </button>
-                            </div>
-                            {menu}
-                            {pied}
+                                    <Icone nom="fermer" className="size-5" />
+                                </button>,
+                                fermerSurLien,
+                            )}
                         </div>
                     </Surcouche>
                 )
             )}
 
+            {recherche && (
+                <RechercheGlobale
+                    onFermer={() => setRecherche(false)}
+                    // Ouverte au clavier, le focus revient où l'on était ; sinon
+                    // (bouton du tiroir, disparu entre-temps), au bouton qui
+                    // représente la recherche à cette taille d'écran.
+                    retourFocus={() => (large ? boutonRecherche.current : boutonMenu.current)}
+                />
+            )}
+
             {/* `min-w-0` : sans lui, un tableau large pousse cette colonne
                 au-delà de l'écran et c'est la PAGE entière qui défile. */}
             <div className="flex min-w-0 flex-1 flex-col">
-                <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+                <header className="flex min-h-14 items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 sm:gap-3 sm:px-6">
+                    {large ? (
+                        <div className="min-w-0 flex-1">
+                            <FilAriane maillons={maillons} />
+                        </div>
+                    ) : (
+                        <>
+                            <button
+                                ref={boutonMenu}
+                                type="button"
+                                onClick={() => setMenuMobile(true)}
+                                className="-ms-1 grid size-10 shrink-0 place-items-center rounded-md text-slate-700 transition hover:bg-slate-100 pointer-coarse:size-11"
+                                aria-label={t('Ouvrir le menu')}
+                                aria-expanded={menuMobile}
+                                aria-controls={idTiroir}
+                            >
+                                <Icone nom="menu" className="size-5" />
+                            </button>
+                            {/* Le titre de la page, pas un <h1> : la page a le sien. */}
+                            <p className="min-w-0 flex-1 truncate text-base font-semibold text-slate-900">{titrePage}</p>
+                        </>
+                    )}
+
+                    <MenuDeroulant
+                        libelle={
+                            <>
+                                <Icone nom="plus" />
+                                <span className="hidden sm:inline">{t('Créer')}</span>
+                            </>
+                        }
+                        etiquette={t('Créer')}
+                        elements={creations}
+                        // emerald-700 et non 600 : blanc sur emerald-600 n'atteint que 3.7:1,
+                        // sous les 4.5:1 d'un libellé de 14 px ; sur 700, ≈ 5.5:1.
+                        classeBouton="rounded-md bg-emerald-700 px-2.5 py-2 text-sm font-medium text-white transition hover:bg-emerald-800 pointer-coarse:min-h-11! pointer-coarse:min-w-11 justify-center sm:px-3"
+                    />
+
+                    <Link
+                        to="/profil"
+                        aria-current={location.pathname === '/profil' ? 'page' : undefined}
+                        className="flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-md px-1 text-sm text-slate-700 transition hover:bg-slate-100 pointer-coarse:min-h-11! pointer-coarse:min-w-11 md:pe-2"
+                    >
+                        <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-emerald-100 text-xs font-semibold text-emerald-800">
+                            {initiales(user?.name)}
+                        </span>
+                        {/* Sur téléphone, le nom n'a pas la place : il reste le nom
+                            accessible du lien, lu mais non affiché. */}
+                        <span className="sr-only md:not-sr-only md:flex md:max-w-44 md:flex-col md:leading-tight">
+                            <span className="truncate font-medium text-slate-800">{user?.name}</span>
+                            {user?.role && <span className="truncate text-xs text-slate-500">{t(user.role)}</span>}
+                        </span>
+                    </Link>
+
                     <button
                         type="button"
-                        onClick={() => setMenuMobile(true)}
-                        className="-ms-1 rounded-md p-2 text-slate-600 transition hover:bg-slate-100 lg:hidden"
-                        aria-label={t('Ouvrir le menu')}
-                        aria-expanded={menuMobile}
-                        aria-controls={idTiroir}
-                    >
-                        <span className="block h-0.5 w-5 bg-current" />
-                        <span className="mt-1 block h-0.5 w-5 bg-current" />
-                        <span className="mt-1 block h-0.5 w-5 bg-current" />
-                    </button>
-
-                    <div className="min-w-0 flex-1 truncate text-sm text-slate-500">
-                        {/* La formule complète ne tient pas sur un téléphone :
-                            le nom seul suffit, il est cliquable de toute façon. */}
-                        <span className="hidden sm:inline">{t('Connecté en tant que')} </span>
-                        <NavLink to="/profil" className="font-medium text-slate-800 hover:text-emerald-600 hover:underline">
-                            {user?.name}
-                        </NavLink>
-                        {user?.role && (
-                            <span className="ms-2 hidden rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 sm:inline">
-                                {t(user.role)}
-                            </span>
-                        )}
-                    </div>
-
-                    <button
                         onClick={handleLogout}
-                        className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 transition hover:bg-slate-50"
+                        className="flex min-h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 px-2.5 text-sm text-slate-600 transition hover:bg-slate-50 pointer-coarse:min-h-11! pointer-coarse:min-w-11 justify-center sm:px-3"
                     >
-                        <span className="hidden sm:inline">{t('Se déconnecter')}</span>
-                        <span className="sm:hidden" aria-label={t('Se déconnecter')}>⏻</span>
+                        <Icone nom="deconnexion" />
+                        <span className="sr-only lg:not-sr-only">{t('Se déconnecter')}</span>
                     </button>
                 </header>
-                <main className="min-w-0 flex-1 p-4 sm:p-6">
+                <main id="contenu" tabIndex={-1} className="min-w-0 flex-1 p-4 focus:outline-none sm:p-6">
                     <Outlet />
                 </main>
             </div>

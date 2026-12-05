@@ -16,6 +16,9 @@
     <meta name="theme-color" content="#059669">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Caisse">
+    {{-- Inter, servie depuis /build (voir vite.config.js) : ses faces
+         @font-face, en ligne. --}}
+    @fonts
     @vite(['resources/css/app.css', 'resources/js/app.tsx'])
 </head>
 <body class="antialiased">
