@@ -69,5 +69,12 @@
     "Vous n'avez pas le droit d'alimenter le stock.": "لا تتوفر على صلاحية تزويد المخزون.",
     "Vous n'avez pas les droits nécessaires sur ce module.": "لا تتوفر على الصلاحيات اللازمة في هذه الوحدة.",
     "WhatsApp ouvert avec le message prêt — envoi non confirmé": "تم فتح واتساب والرسالة جاهزة — الإرسال غير مؤكد",
-    "fixe — WhatsApp peu probable": "هاتف ثابت — من غير المرجح أن يتوفر على واتساب"
+    "fixe — WhatsApp peu probable": "هاتف ثابت — من غير المرجح أن يتوفر على واتساب",
+    "Le fichier est vide.": "الملف فارغ.",
+    "L'image dépasse 5 Mo.": "حجم الصورة يتجاوز 5 ميغابايت.",
+    "Seules les images JPEG, PNG ou WebP sont acceptées.": "لا تُقبل إلا صور JPEG أو PNG أو WebP.",
+    "Les dimensions de l'image sont trop grandes.": "أبعاد الصورة كبيرة جدًا.",
+    "L'image est illisible ou endommagée.": "الصورة غير مقروءة أو تالفة.",
+    "L'image n'a pas pu être envoyée (fichier trop lourd ?).": "تعذّر إرسال الصورة (الملف ثقيل جدًا؟).",
+    "L'image n'a pas pu être enregistrée sur le serveur. Réessayez plus tard ou prévenez l'administrateur.": "تعذّر حفظ الصورة على الخادم. أعد المحاولة لاحقًا أو أخبر المسؤول."
 }

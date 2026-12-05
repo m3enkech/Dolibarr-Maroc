@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import MiniatureProduit from '@/components/MiniatureProduit';
 import SelecteurTiers, { prechargerTiers } from '@/components/SelecteurTiers';
 import Surcouche, { dialogueOuvert } from '@/components/Surcouche';
 import { api } from '@/lib/api';
@@ -157,6 +158,17 @@ export default function PosPage() {
             return { produits: lecture.elements.filter((p) => p.is_active), complet: lecture.complet };
         },
         networkMode: 'offlineFirst',
+        /*
+         * Les images passent par des liens signés qui vivent 6 à 12 h. Une
+         * caisse ouverte toute la journée relit donc son catalogue toutes les
+         * trois heures, même en arrière-plan : sans cela, les miniatures pas
+         * encore affichées (recherche, catégorie, bas de grille) tomberaient
+         * sur le carré neutre en fin de service, jusqu'à un rechargement. Entre
+         * deux relectures les adresses ne changent pas (échéance arrondie) :
+         * le cache du navigateur sert, et la grille ne bouge pas.
+         */
+        refetchInterval: 3 * 60 * 60 * 1000,
+        refetchIntervalInBackground: true,
     });
     const produits = catalogue?.produits;
 
@@ -717,11 +729,16 @@ export default function PosPage() {
                                     className="group flex h-36 flex-col justify-between rounded-2xl border border-white/[0.08] bg-white/[0.04] p-4 text-left backdrop-blur transition active:scale-95 hover:border-emerald-400/40 hover:bg-white/[0.07] hover:shadow-[0_0_30px_rgba(16,185,129,0.12)]"
                                     style={{ animation: 'pos-fade 0.3s ease-out' }}
                                 >
-                                    <div>
-                                        <div className="line-clamp-2 text-sm font-semibold text-white">
-                                            {produit.name}
+                                    {/* La miniature aide à trouver l'article d'un coup d'œil ; le
+                                        nom, écrit à côté, nomme déjà le bouton. */}
+                                    <div className="flex min-w-0 items-start gap-2">
+                                        <MiniatureProduit url={produit.image_mini_url} nom={produit.name} taille={44} decorative sombre />
+                                        <div className="min-w-0">
+                                            <div className="line-clamp-2 text-sm font-semibold text-white">
+                                                {produit.name}
+                                            </div>
+                                            <div className="mt-0.5 font-mono text-[10px] text-slate-500">{produit.code}</div>
                                         </div>
-                                        <div className="mt-0.5 font-mono text-[10px] text-slate-500">{produit.code}</div>
                                     </div>
                                     <div className="flex items-end justify-between">
                                         <div>

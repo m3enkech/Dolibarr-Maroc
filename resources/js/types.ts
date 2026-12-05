@@ -105,6 +105,9 @@ export interface Produit {
     stock_reappro: string | null;
     barcode: string | null;
     is_active: boolean;
+    /** Liens signés, relatifs et temporaires vers l'image (null sans image). */
+    image_url: string | null;
+    image_mini_url: string | null;
     created_at: string;
     updated_at: string;
 }

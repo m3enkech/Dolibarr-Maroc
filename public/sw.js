@@ -20,6 +20,9 @@
  *  - seules les réponses RÉUSSIES sont gardées. Un 401 mis en cache aurait
  *    déconnecté la caisse au premier rechargement hors ligne, alors qu'on ne
  *    peut pas se reconnecter sans réseau.
+ *
+ * Les liens signés de /api/v1/public/… (images, PDF) ne sont pas gardés non
+ * plus : voir plus bas.
  */
 const CACHE = 'dolibarr-pos-v1';
 const SHELL = ['/caisse', '/'];
@@ -74,6 +77,13 @@ self.addEventListener('fetch', (event) => {
 
     // Identité et session : réseau seul (voir l'en-tête).
     if (url.pathname.startsWith('/api/v1/auth/')) return;
+
+    // Liens signés publics (images de produits, PDF partagés) : réseau seul.
+    // Chaque lien porte sa signature et son échéance, donc une adresse neuve
+    // toutes les quelques heures : mis en cache ici, ils s'y entasseraient sans
+    // jamais être relus ni purgés. Le cache HTTP du navigateur (Cache-Control
+    // privé, borné à la vie du lien) suffit.
+    if (url.pathname.startsWith('/api/v1/public/')) return;
 
     // API GET : réseau d'abord, repli sur la dernière réponse en cache.
     if (url.pathname.startsWith('/api/')) {

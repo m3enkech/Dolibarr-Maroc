@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
+import MiniatureProduit from '@/components/MiniatureProduit';
 import { formatMAD } from '@/lib/format';
 import { messageErreur, portailApi } from '@/lib/portail-api';
 import { useT } from '@/lib/langue';
@@ -21,6 +22,8 @@ interface ArticlePortail {
     paliers: Palier[];
     conditionnements: { id: number; nom: string; quantite_base: number }[];
     disponible: boolean;
+    /** Lien signé vers la miniature (null sans image). */
+    image_mini_url: string | null;
 }
 
 /** Une page du catalogue (PortailCatalogueService::lister). */
@@ -168,9 +171,13 @@ export default function PortailCatalogue() {
                     {articles.map((article) => (
                         <article key={article.id} className="rounded-xl bg-white p-4 shadow-sm">
                             <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                    <h3 className="truncate font-medium text-slate-900">{article.name}</h3>
-                                    <p className="font-mono text-[11px] text-slate-400">{article.code}</p>
+                                {/* Le titre nomme l'article : l'image reste décorative. */}
+                                <div className="flex min-w-0 items-start gap-3">
+                                    <MiniatureProduit url={article.image_mini_url} nom={article.name} taille={64} decorative />
+                                    <div className="min-w-0">
+                                        <h3 className="truncate font-medium text-slate-900">{article.name}</h3>
+                                        <p className="font-mono text-[11px] text-slate-400">{article.code}</p>
+                                    </div>
                                 </div>
                                 {!article.disponible && (
                                     <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] text-slate-600">

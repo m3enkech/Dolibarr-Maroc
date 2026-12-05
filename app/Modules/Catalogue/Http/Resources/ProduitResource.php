@@ -2,6 +2,7 @@
 
 namespace App\Modules\Catalogue\Http\Resources;
 
+use App\Modules\Catalogue\Services\ImageProduitService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -35,6 +36,9 @@ class ProduitResource extends JsonResource
             'stock_reappro' => $this->stock_reappro,
             'barcode' => $this->barcode,
             'is_active' => $this->is_active,
+            // Liens signés, relatifs et temporaires (null sans image) : une <img>
+            // ne peut pas envoyer le jeton Bearer de l'API.
+            ...ImageProduitService::liens($this->resource),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

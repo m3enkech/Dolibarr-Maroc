@@ -6,6 +6,7 @@ import { formatMAD, formatTva } from '@/lib/format';
 import type { Paginated, Produit } from '@/types';
 import { useT } from '@/lib/langue';
 import { useConfirmer } from '@/components/Confirmation';
+import MiniatureProduit from '@/components/MiniatureProduit';
 
 export default function ProduitsList() {
     const t = useT();
@@ -136,15 +137,21 @@ export default function ProduitsList() {
                             <tr key={produit.id} className="hover:bg-slate-50">
                                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{produit.code}</td>
                                 <td className="px-4 py-3 font-medium text-slate-900">
-                                    {produit.name}
-                                    {produit.unit && (
-                                        <span className="ml-1 text-xs text-slate-400">/ {produit.unit}</span>
-                                    )}
-                                    {!produit.is_active && (
-                                        <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600">
-                                            {t('inactif')}
-                                        </span>
-                                    )}
+                                    {/* Le nom est écrit à côté : la miniature est décorative. */}
+                                    <div className="flex items-center gap-3">
+                                        <MiniatureProduit url={produit.image_mini_url} nom={produit.name} decorative />
+                                        <div className="min-w-0">
+                                            {produit.name}
+                                            {produit.unit && (
+                                                <span className="ms-1 text-xs text-slate-400">/ {produit.unit}</span>
+                                            )}
+                                            {!produit.is_active && (
+                                                <span className="ms-2 rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600">
+                                                    {t('inactif')}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
                                 </td>
                                 <td className="px-4 py-3">
                                     {produit.type === 'product' ? (

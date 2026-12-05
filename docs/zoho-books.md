@@ -130,6 +130,73 @@ Un taux de TVA hors barème marocain (0, 7, 10, 14, 20) est ramené à 20 % et
 signalé : un taux exotique passerait à l'import mais rendrait la fiche produit
 impossible à enregistrer ensuite.
 
+### Les images des articles
+
+Une centaine d'articles sur 1 698 ont une image chez Books. La liste
+`GET /items` le dit par trois champs — `image_name`, `image_type` et
+`image_document_id` — mais ne porte pas l'image elle-même : elle se lit article
+par article, par `GET /items/{item_id}/image`, qui rend **le fichier** (octets
+et `Content-Type`), et du JSON (`code`, `message`) en cas de refus.
+
+⚠️ Cette route n'est pas listée dans la documentation publique de l'API Books v3
+(seule l'API Zoho Inventory, qui partage le même catalogue, la documente :
+« Retrieve an item image »). Le client la traite donc avec méfiance : un 404 veut
+dire « pas d'image », une réponse en JSON est un refus, et ce qui arrive n'est
+jamais pris au mot — c'est le CONTENU qui décide (voir plus bas).
+
+```bash
+# Le comptage, sans rien télécharger :
+php artisan zoho:import-articles books@mediadesk.local --simulation
+# Avec les images (par défaut) :
+php artisan zoho:import-articles books@mediadesk.local --journal=reprise-articles.csv
+# Sans les images :
+php artisan zoho:import-articles books@mediadesk.local --sans-images
+```
+
+⚠️ En production (Docker), **toujours avec `-u www-data`** (l'alias `art` de
+[deploiement-vps.md](deploiement-vps.md) le fait) : lancée en root, la commande
+créerait le dossier des images en root, et l'application ne pourrait plus y
+écrire. Le démarrage du conteneur répare ce cas, mais autant ne pas le créer.
+
+Le rapport ajoute un tableau **« Images reprises / Déjà à jour / Refusées /
+Retirées »** (« Images à reprendre » et « À retirer » en simulation) et le
+journal CSV une colonne `image`.
+
+- **Rejouable sans appel inutile.** Le produit retient l'`image_document_id`
+  (colonne `image_source`). Tant qu'il n'a pas changé, rien ne part sur le
+  réseau : un second import ne télécharge aucune image. Une image changée chez
+  Books (nouveau document) remplace l'ancienne, dont les fichiers sont supprimés.
+- **Une image posée à la main dans Dolibarr n'est jamais écrasée** — même règle
+  que pour les autres champs.
+- **Une image retirée dans Dolibarr ne revient pas.** Le retrait est retenu
+  (`image_source` = `retiree:<document>`) ; seule une NOUVELLE image chez Books
+  (autre document) serait reprise.
+- **Une image supprimée chez Books est retirée de Dolibarr** (comptée
+  « Retirées »), à condition qu'elle vienne de Books — jamais une image posée à
+  la main. Seulement si la liste de Books porte les champs d'image vides : une
+  réponse qui ne les contiendrait pas du tout n'efface rien.
+- **Une image refusée n'arrête rien.** Type hors liste (SVG, GIF…), plus de 5 Mo,
+  fichier illisible, 404 ou refus de Zoho : l'article est importé, l'image est
+  comptée « refusée », la raison va dans le journal CSV et dans
+  `storage/logs/laravel.log`. Un refus dû au CONTENU (type, poids, 404) est
+  retenu (`image_source` = `refus:<document>`) : il n'est plus retéléchargé tant
+  que Books ne change pas d'image. Un refus dû au réseau, à Zoho ou au disque du
+  serveur n'est pas retenu : le prochain import réessaie.
+- **Mémoire.** Une image dont le décodage dépasserait la mémoire restante de
+  PHP (environ 8 octets par pixel pour un PNG, 5 pour un JPEG) est refusée
+  avant d'être décodée ; la réponse de Zoho est lue en flux et coupée à 5 Mo.
+- **Quota.** Zoho borne ses appels à une centaine par minute : on espace les
+  téléchargements de 700 ms (`ZOHO_PAUSE_IMAGES_MS`), soit une centaine
+  d'images en un peu plus d'une minute.
+- `--simulation` compte les images à reprendre **sans en télécharger aucune**.
+
+Chaque image passe par le même contrôle qu'un envoi depuis la fiche produit :
+JPEG, PNG ou WebP seulement, jugés sur leurs octets ; **ré-encodée** (WebP, ou
+JPEG si GD n'a pas WebP), plus grand côté ramené à 1 600 px, miniature de
+320 px ; métadonnées (EXIF, GPS) supprimées ; stockée sur le disque **privé**
+(`storage/app/private/produits/<entreprise>/…`, dans le volume `app-storage`
+qui survit aux redéploiements), lue seulement par lien signé.
+
 ## 4. Importer les factures
 
 À jouer **en dernier**. Comptez du temps : Books ne donne pas les lignes dans la

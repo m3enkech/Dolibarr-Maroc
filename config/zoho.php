@@ -36,6 +36,11 @@ return [
         // que de se faire couper au milieu d'un import de plusieurs centaines
         // d'enregistrements.
         'pause_entre_pages_ms' => (int) env('ZOHO_PAUSE_PAGES_MS', 400),
+
+        // Même prudence pour les images d'articles, une requête chacune : 700 ms
+        // d'écart, c'est au plus ~85 appels par minute, sous la limite de Zoho
+        // (une centaine) même avec les pages et le jeton par-dessus.
+        'pause_entre_images_ms' => (int) env('ZOHO_PAUSE_IMAGES_MS', 700),
     ],
 
 ];

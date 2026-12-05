@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Achats\Models\DocumentAchat;
 use App\Modules\Achats\Models\DocumentAchatLigne;
 use App\Modules\Catalogue\Models\Produit;
+use App\Modules\Catalogue\Services\ImageProduitService;
 use App\Modules\Compta\Models\EcritureLigne;
 use App\Modules\Compta\Services\SoldeOuvertureService;
 use App\Modules\Effets\Models\Effet;
@@ -463,13 +464,19 @@ class TiersController extends Controller
             ->get();
 
         // Les fiches produits en UNE requête, pas une par ligne.
-        $produits = Produit::whereIn('id', $agrege->pluck('produit_id'))->get(['id', 'code', 'name', 'unit'])->keyBy('id');
+        // Les colonnes de l'image (et l'entreprise, signée dans son lien) en plus.
+        $produits = Produit::whereIn('id', $agrege->pluck('produit_id'))
+            ->get(['id', 'tenant_id', 'code', 'name', 'unit', 'image_chemin', 'image_maj_at'])
+            ->keyBy('id');
 
         return response()->json(['data' => $agrege->map(fn ($ligne) => [
             'produit_id' => (int) $ligne->produit_id,
             'code' => $produits[$ligne->produit_id]->code ?? null,
             'name' => $produits[$ligne->produit_id]->name ?? null,
             'unit' => $produits[$ligne->produit_id]->unit ?? null,
+            'image_mini_url' => isset($produits[$ligne->produit_id])
+                ? ImageProduitService::liens($produits[$ligne->produit_id])['image_mini_url']
+                : null,
             'quantite' => number_format((float) $ligne->quantite, 3, '.', ''),
             'montant_ht' => $this->montant($ligne->montant_ht),
             'occurrences' => (int) $ligne->occurrences,

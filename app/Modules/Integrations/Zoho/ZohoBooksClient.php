@@ -2,10 +2,14 @@
 
 namespace App\Modules\Integrations\Zoho;
 
+use App\Modules\Catalogue\Services\ImageProduitService;
+use App\Modules\Catalogue\Services\ImageRefusee;
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 
 /**
@@ -80,6 +84,94 @@ class ZohoBooksClient
         return $this->requete()->get($this->url("/invoices/{$id}"), [
             'organization_id' => config('zoho.books.organization_id'),
         ])->throw()->json('invoice', []);
+    }
+
+    /**
+     * L'image d'un article : ses octets et le type annoncé par Zoho, ou null
+     * quand l'article n'en a pas (404).
+     *
+     * GET /items/{item_id}/image rend le FICHIER lui-même (pas du JSON) ; un
+     * refus, lui, revient en JSON (`code`, `message`). On ne fait pas confiance
+     * au type annoncé pour autant : c'est ImageProduitService qui lit les
+     * octets et décide.
+     *
+     * La réponse est lue EN FLUX et coupée au-delà de 5 Mo : sans cela, un
+     * fichier anormalement lourd chez Books serait chargé en entier en mémoire
+     * avant le moindre contrôle, et l'erreur fatale qui s'ensuivrait
+     * arrêterait toute la reprise au lieu d'écarter une image.
+     *
+     * @return array{octets: string, type: string}|null
+     *
+     * @throws ImageRefusee image trop lourde
+     * @throws RuntimeException refus de Zoho
+     */
+    public function imageArticle(string $itemId): ?array
+    {
+        $reponse = Http::withHeaders(['Authorization' => 'Zoho-oauthtoken '.$this->jeton()])
+            ->timeout(30)
+            ->withOptions(['stream' => true])
+            // Pas de `retry()` qui LÈVE au dernier échec : un 404 (« pas
+            // d'image ») est une réponse attendue, pas une erreur.
+            ->retry(2, 500, fn ($e) => ! $e instanceof RequestException || $e->response->serverError(), throw: false)
+            ->get($this->url('/items/'.rawurlencode($itemId).'/image'), [
+                'organization_id' => config('zoho.books.organization_id'),
+            ]);
+
+        if ($reponse->status() === 404) {
+            return null;
+        }
+
+        $type = strtolower(trim(explode(';', (string) $reponse->header('Content-Type'))[0]));
+
+        $annonce = $reponse->header('Content-Length');
+
+        if (is_numeric($annonce) && (int) $annonce > ImageProduitService::OCTETS_MAX) {
+            throw new ImageRefusee(__("L'image dépasse 5 Mo."));
+        }
+
+        // Un octet de plus que le plafond suffit à savoir qu'il est dépassé.
+        $octets = $this->lireAuPlus($reponse->toPsrResponse()->getBody(), ImageProduitService::OCTETS_MAX + 1);
+
+        if ($reponse->failed() || $type === 'application/json') {
+            $json = $type === 'application/json' ? json_decode($octets, true) : null;
+            $message = is_array($json) ? ($json['message'] ?? '') : '';
+
+            throw new RuntimeException(sprintf(
+                'Zoho Books a refusé l\'image de l\'article %s : %s %s',
+                $itemId,
+                $reponse->status(),
+                is_string($message) ? $message : '',
+            ));
+        }
+
+        if (strlen($octets) > ImageProduitService::OCTETS_MAX) {
+            throw new ImageRefusee(__("L'image dépasse 5 Mo."));
+        }
+
+        return ['octets' => $octets, 'type' => $type];
+    }
+
+    /** Lit au plus $plafond octets du flux, sans jamais charger le reste. */
+    private function lireAuPlus(StreamInterface $flux, int $plafond): string
+    {
+        $octets = '';
+
+        // Un flux déjà lu ailleurs (journal des requêtes) repart du début.
+        if ($flux->isSeekable()) {
+            $flux->rewind();
+        }
+
+        while (! $flux->eof() && strlen($octets) < $plafond) {
+            $morceau = $flux->read(min(65536, $plafond - strlen($octets)));
+
+            if ($morceau === '') {
+                break;
+            }
+
+            $octets .= $morceau;
+        }
+
+        return $octets;
     }
 
     /* ------------------------------------------------------------------ */
@@ -199,6 +291,7 @@ class ZohoBooksClient
     {
         return Http::withHeaders(['Authorization' => 'Zoho-oauthtoken '.$this->jeton()])
             ->timeout(30)
+            ->withOptions(['stream' => true])
             ->retry(2, 500);
     }
 

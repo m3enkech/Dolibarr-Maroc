@@ -7,6 +7,8 @@ use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Catalogue\Models\ProduitConditionnement;
 use App\Modules\Catalogue\Models\ProduitTarif;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Tests\Concerns\DisqueLocalIsole;
 use Tests\Concerns\MontePortail;
 use Tests\TestCase;
 
@@ -16,7 +18,7 @@ use Tests\TestCase;
  */
 class PortailCatalogueTest extends TestCase
 {
-    use MontePortail, RefreshDatabase;
+    use DisqueLocalIsole, MontePortail, RefreshDatabase;
 
     /* ---------------------------------------------------------------- */
 
@@ -288,5 +290,36 @@ class PortailCatalogueTest extends TestCase
         $this->withToken($token)
             ->getJson("/api/portail/v1/grossistes/{$a['slug']}/catalogue/{$chezB['id']}")
             ->assertNotFound();
+    }
+
+    /**
+     * L'acheteur voit l'image de l'article par le même lien signé que l'ERP :
+     * sa balise <img> n'envoie pas son jeton, et le lien ne sert que l'image
+     * de CE grossiste.
+     */
+    public function test_l_image_de_l_article_est_servie_a_l_acheteur_par_lien_signe(): void
+    {
+        $this->isolerDisqueLocal();
+
+        $g = $this->grossiste('Grossiste A', 'a@gros.ma');
+        $token = $this->acheteur('e@test.ma');
+        $this->rattacher($token, $g, 'e@test.ma');
+
+        $id = $this->withToken($g['token'])->postJson('/api/v1/produits', [
+            'name' => 'Bouteille 1,5L', 'type' => 'product', 'sell_price' => 6, 'tva_rate' => 20,
+        ])->assertCreated()->json('data.id');
+
+        $image = imagecreatetruecolor(64, 64);
+        ob_start();
+        imagepng($image);
+        $this->withToken($g['token'])->post("/api/v1/produits/{$id}/image", [
+            'image' => UploadedFile::fake()->createWithContent('b.png', (string) ob_get_clean()),
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        $article = $this->withToken($token)
+            ->getJson("/api/portail/v1/grossistes/{$g['slug']}/catalogue")->assertOk()->json('data.0');
+
+        $this->assertIsString($article['image_mini_url']);
+        $this->get($article['image_mini_url'])->assertOk();
     }
 }

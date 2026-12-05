@@ -7,6 +7,7 @@ use App\Modules\Catalogue\Http\Requests\StoreProduitRequest;
 use App\Modules\Catalogue\Http\Requests\UpdateProduitRequest;
 use App\Modules\Catalogue\Http\Resources\ProduitResource;
 use App\Modules\Catalogue\Models\Produit;
+use App\Modules\Catalogue\Services\ImageProduitService;
 use App\Modules\Catalogue\Services\ProduitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -87,8 +88,11 @@ class ProduitsController extends Controller
         return new ProduitResource($this->service->update($produit, $request->validated()));
     }
 
-    public function destroy(Produit $produit): JsonResponse
+    public function destroy(Produit $produit, ImageProduitService $images): JsonResponse
     {
+        // Le produit est archivé (suppression douce) mais plus jamais affiché :
+        // son image n'a plus de raison d'occuper le disque.
+        $images->retirer($produit);
         $produit->delete();
 
         return response()->json(['message' => 'Produit supprimé.']);

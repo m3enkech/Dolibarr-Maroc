@@ -60,6 +60,7 @@ class Produit extends Model
             'stock_min' => 'decimal:3',
             'stock_reappro' => 'decimal:3',
             'is_active' => 'boolean',
+            'image_maj_at' => 'datetime',
         ];
     }
 

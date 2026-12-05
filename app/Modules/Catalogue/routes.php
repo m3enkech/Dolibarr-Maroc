@@ -2,6 +2,7 @@
 
 use App\Modules\Catalogue\Http\Controllers\CategoriesProduitController;
 use App\Modules\Catalogue\Http\Controllers\ConditionnementsController;
+use App\Modules\Catalogue\Http\Controllers\ImageProduitController;
 use App\Modules\Catalogue\Http\Controllers\ProduitsController;
 use App\Modules\Catalogue\Http\Controllers\TarifsController;
 use Illuminate\Support\Facades\Route;
@@ -27,5 +28,10 @@ Route::get('categories-produit', [CategoriesProduitController::class, 'index']);
 Route::post('categories-produit', [CategoriesProduitController::class, 'store']);
 Route::put('categories-produit/{categorie}', [CategoriesProduitController::class, 'update']);
 Route::delete('categories-produit/{categorie}', [CategoriesProduitController::class, 'destroy']);
+
+// L'image du produit : POST la pose ou la remplace, DELETE la retire. Écriture
+// sur le catalogue, comme le reste de la fiche (permission du groupe).
+Route::post('produits/{produit}/image', [ImageProduitController::class, 'store']);
+Route::delete('produits/{produit}/image', [ImageProduitController::class, 'destroy']);
 
 Route::apiResource('produits', ProduitsController::class);

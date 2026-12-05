@@ -5,6 +5,7 @@ import ComboboxRecherche, {
     type StyleOption,
     type TextesCombobox,
 } from '@/components/ComboboxRecherche';
+import MiniatureProduit from '@/components/MiniatureProduit';
 import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import type { Paginated, Produit } from '@/types';
@@ -145,6 +146,9 @@ export default function SelecteurProduit({
 
         return (
             <>
+                {/* L'image aide à reconnaître l'article d'un coup d'œil ; le nom
+                    est écrit à côté, elle reste décorative pour un lecteur d'écran. */}
+                <MiniatureProduit url={option.image_mini_url} nom={option.name} taille={32} decorative />
                 {/* Deux lignes : le nom se lit en entier (ou presque) même dans
                     une colonne de document étroite ; dessous, la référence et
                     les précisions (« déjà dans l'inventaire », « Inactif »).

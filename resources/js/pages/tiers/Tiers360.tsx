@@ -10,6 +10,7 @@ import { useFormats } from '@/lib/formats-langue';
 import { useT } from '@/lib/langue';
 import { useConfirmer } from '@/components/Confirmation';
 import MenuDeroulant, { type ElementMenu } from '@/components/MenuDeroulant';
+import MiniatureProduit from '@/components/MiniatureProduit';
 import Pagination from '@/components/Pagination';
 import { achatStatutClasses, achatStatutLabel } from '@/pages/achats/common';
 import ApercuVente from '@/pages/ventes/ApercuVente';
@@ -47,6 +48,8 @@ type ProduitEchange = {
     code: string | null;
     name: string | null;
     unit: string | null;
+    /** Lien signé vers la miniature de l'article (null sans image). */
+    image_mini_url: string | null;
     quantite: string;
     montant_ht: string;
     occurrences: number;
@@ -1002,7 +1005,12 @@ function FicheTiers({
                     {produits.data?.map((p) => (
                         <tr key={p.produit_id} className="hover:bg-slate-50">
                             <td className="px-4 py-3 font-mono text-xs text-slate-500">{p.code}</td>
-                            <td className="px-4 py-3 font-medium text-slate-900">{p.name}</td>
+                            <td className="px-4 py-3 font-medium text-slate-900">
+                                <div className="flex items-center gap-3">
+                                    <MiniatureProduit url={p.image_mini_url} nom={p.name ?? ''} taille={32} decorative />
+                                    <span className="min-w-0">{p.name}</span>
+                                </div>
+                            </td>
                             <td className="px-4 py-3 text-end tabular-nums text-slate-600">
                                 {Number(p.quantite).toLocaleString('fr-MA')} {p.unit}
                             </td>

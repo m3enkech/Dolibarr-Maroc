@@ -4,6 +4,7 @@ namespace App\Modules\Portail\Services;
 
 use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Catalogue\Models\ProduitConditionnement;
+use App\Modules\Catalogue\Services\ImageProduitService;
 use App\Modules\Catalogue\Services\TarifService;
 use App\Modules\Stock\Models\Stock;
 use App\Modules\Tiers\Models\Tiers;
@@ -113,6 +114,10 @@ class PortailCatalogueService
             // On expose la DISPONIBILITÉ, pas le niveau de stock : le stock exact
             // d'un fournisseur est une information commercialement sensible.
             'disponible' => $produit->type !== 'product' || $stock > 0,
+            // Même lien signé que dans l'ERP : il porte l'entreprise du produit,
+            // que la route revérifie — l'acheteur ne voit que les images du
+            // grossiste dont il parcourt le catalogue.
+            ...ImageProduitService::liens($produit),
         ];
     }
 

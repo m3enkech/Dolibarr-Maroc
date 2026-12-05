@@ -4,8 +4,13 @@ namespace App\Modules\Integrations\Zoho;
 
 use App\Core\Format\CleDeRapprochement;
 use App\Modules\Catalogue\Models\Produit;
+use App\Modules\Catalogue\Services\ImageProduitService;
+use App\Modules\Catalogue\Services\ImageRefusee;
 use App\Modules\Catalogue\Services\ProduitService;
+use Illuminate\Http\Client\HttpClientException;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Rapatrie le catalogue de Zoho Books dans les produits Dolibarr.
@@ -38,24 +43,40 @@ use Illuminate\Support\Str;
  *
  * 4. ON N'ÉCRASE JAMAIS UNE DONNÉE EXISTANTE, et on rapproche d'abord sur
  *    l'identifiant Zoho — mêmes règles que pour les tiers.
+ *
+ * Et l'IMAGE de l'article suit le produit (voir reprendreImage()) : une
+ * centaine d'articles sur 1 700 en ont une chez Books.
  */
 class ImportArticlesZoho
 {
     /** Longueur de la colonne `code`. */
     private const LONGUEUR_CODE = 20;
 
+    /** Instant du dernier téléchargement d'image, pour respirer entre deux. */
+    private ?float $dernierTelechargement = null;
+
+    private ImageProduitService $imagesProduit;
+
     public function __construct(
         private ZohoBooksClient $zoho,
         private ProduitService $produits,
-    ) {}
+        ?ImageProduitService $imagesProduit = null,
+    ) {
+        $this->imagesProduit = $imagesProduit ?? app(ImageProduitService::class);
+    }
 
     /**
-     * @param  bool  $simulation  n'écrit rien, mais rend le même rapport
-     * @return array{crees: int, mis_a_jour: int, inchanges: int, details: list<array<string, string>>}
+     * @param  bool  $simulation  n'écrit rien et ne télécharge rien, mais rend le même rapport
+     * @param  bool  $images  reprendre aussi les images des articles (option --sans-images pour s'en passer)
+     * @return array{crees: int, mis_a_jour: int, inchanges: int, details: list<array<string, string>>, images: array{reprises: int, a_jour: int, refusees: int, retirees: int}}
      */
-    public function executer(bool $simulation = false, ?callable $progression = null): array
+    public function executer(bool $simulation = false, ?callable $progression = null, bool $images = true): array
     {
-        $rapport = ['crees' => 0, 'mis_a_jour' => 0, 'inchanges' => 0, 'details' => []];
+        $rapport = [
+            'crees' => 0, 'mis_a_jour' => 0, 'inchanges' => 0, 'details' => [],
+            'images' => ['reprises' => 0, 'a_jour' => 0, 'refusees' => 0, 'retirees' => 0],
+        ];
+        $this->dernierTelechargement = null;
 
         // Trois index chargés une fois : une requête par article ferait quinze
         // cents requêtes pour un catalogue de quinze cents références.
@@ -76,6 +97,19 @@ class ImportArticlesZoho
             $resultat = $this->traiter($article, $parSource, $parCode, $parNom, $simulation);
 
             $rapport[$resultat['issue']]++;
+
+            // L'image suit le produit, une fois celui-ci établi. Un article écarté
+            // ou déjà vu dans cet import n'a pas de produit à illustrer.
+            $resultat['detail']['image'] = '';
+            if ($images && $resultat['illustrable']) {
+                [$issueImage, $texte] = $this->reprendreImage($article, $resultat['produit'], $simulation);
+
+                if ($issueImage !== null) {
+                    $rapport['images'][$issueImage]++;
+                    $resultat['detail']['image'] = $texte;
+                }
+            }
+
             $rapport['details'][] = $resultat['detail'];
 
             if ($progression !== null) {
@@ -89,7 +123,10 @@ class ImportArticlesZoho
     /* ------------------------------------------------------------------ */
 
     /**
-     * @return array{issue: string, detail: array<string, string>}
+     * `illustrable` : l'article a (ou aura, en simulation) un produit auquel
+     * l'image peut se rattacher ; `produit` est null pour une création simulée.
+     *
+     * @return array{illustrable: bool, produit: ?Produit, issue: string, detail: array<string, string>}
      */
     private function traiter(array $article, $parSource, $parCode, $parNom, bool $simulation): array
     {
@@ -104,7 +141,7 @@ class ImportArticlesZoho
         ];
 
         if ($nom === '') {
-            return ['issue' => 'inchanges', 'detail' => $detail + [
+            return ['illustrable' => false, 'produit' => null, 'issue' => 'inchanges', 'detail' => $detail + [
                 'action' => 'ecarte',
                 'raison' => 'article sans nom',
             ]];
@@ -118,7 +155,7 @@ class ImportArticlesZoho
         // simulation doit annoncer le même compte, sans quoi elle promet des
         // créations qui n'auront pas lieu.
         if ($existant !== null && $existant['id'] === null) {
-            return ['issue' => 'inchanges', 'detail' => $detail + [
+            return ['illustrable' => false, 'produit' => null, 'issue' => 'inchanges', 'detail' => $detail + [
                 'action' => 'inchange',
                 'raison' => 'même article déjà vu dans cet import',
             ]];
@@ -128,7 +165,7 @@ class ImportArticlesZoho
             $produit = Produit::find($existant['id']);
 
             if ($produit === null) {
-                return ['issue' => 'inchanges', 'detail' => $detail + [
+                return ['illustrable' => false, 'produit' => null, 'issue' => 'inchanges', 'detail' => $detail + [
                     'action' => 'ecarte', 'raison' => 'produit introuvable après rapprochement',
                 ]];
             }
@@ -136,7 +173,7 @@ class ImportArticlesZoho
             $changements = $this->champsACompleter($produit, $article, $zohoId);
 
             if ($changements === []) {
-                return ['issue' => 'inchanges', 'detail' => $detail + [
+                return ['illustrable' => true, 'produit' => $produit, 'issue' => 'inchanges', 'detail' => $detail + [
                     'action' => 'inchange', 'raison' => 'déjà présent',
                 ]];
             }
@@ -145,7 +182,7 @@ class ImportArticlesZoho
                 $this->produits->update($produit, $changements);
             }
 
-            return ['issue' => 'mis_a_jour', 'detail' => $detail + [
+            return ['illustrable' => true, 'produit' => $produit, 'issue' => 'mis_a_jour', 'detail' => $detail + [
                 'action' => 'complete',
                 'raison' => implode(', ', array_keys($changements)),
             ]];
@@ -173,10 +210,149 @@ class ImportArticlesZoho
 
         $parNom->put($this->normaliserNom($nom), $cree);
 
-        return ['issue' => 'crees', 'detail' => $detail + [
+        return ['illustrable' => true, 'produit' => $produit, 'issue' => 'crees', 'detail' => $detail + [
             'action' => 'cree',
             'raison' => trim($raisonCode.' '.$raisonTva),
         ]];
+    }
+
+    /**
+     * Reprend l'image de l'article, si Books en a une et qu'elle a changé.
+     *
+     * REJOUABLE SANS APPEL INUTILE : le produit retient l'`image_document_id`
+     * de Books (`image_source`). Tant qu'il est le même, rien ne part sur le
+     * réseau — un second import des 1 698 articles ne télécharge rien. Un
+     * document REFUSÉ est retenu lui aussi (marque « refus: ») : il n'est pas
+     * retéléchargé à chaque passage, seulement quand Books en change.
+     *
+     * JAMAIS D'ÉCRASEMENT D'UN CHOIX FAIT DANS DOLIBARR : une image posée à
+     * la main (image sans `image_source`) n'est pas remplacée ; une image
+     * RETIRÉE à la main (marque « retiree: ») ne revient pas, sauf si Books
+     * change d'image pour cet article.
+     *
+     * BOOKS N'A PLUS D'IMAGE : celle qu'il avait fournie est retirée aussi.
+     * Seulement quand la liste PARLE d'image (champ présent mais vide) : une
+     * réponse qui ne porterait pas du tout ces champs ne doit pas effacer la
+     * centaine d'images déjà reprises.
+     *
+     * UNE IMAGE REFUSÉE N'ARRÊTE RIEN : type hors liste, fichier trop lourd,
+     * réponse en erreur de Zoho — l'article est compté, journalisé, et l'import
+     * continue. Le produit, lui, est déjà écrit.
+     *
+     * @return array{0: 'reprises'|'a_jour'|'refusees'|'retirees'|null, 1: string}
+     */
+    private function reprendreImage(array $article, ?Produit $produit, bool $simulation): array
+    {
+        $document = trim((string) ($article['image_document_id'] ?? ''));
+
+        // Sans identifiant de document, le nom du fichier sert de repère : moins
+        // sûr (deux images peuvent porter le même nom), mais mieux que de
+        // retélécharger à chaque passage. 80 caractères : la colonne en a 100,
+        // et une marque (« retiree: », « refus: ») peut précéder.
+        if ($document === '' && filled($article['image_name'] ?? null)) {
+            $document = 'nom:'.Str::limit(trim((string) $article['image_name']), 80, '');
+        }
+
+        $source = $produit?->image_source;
+
+        if ($document === '') {
+            $parleDImage = array_key_exists('image_document_id', $article) || array_key_exists('image_name', $article);
+
+            // Une image et une source : elle vient de Books (une image posée à
+            // la main n'a pas de source).
+            if ($parleDImage && $produit !== null && $produit->image_chemin !== null && $source !== null) {
+                if ($simulation) {
+                    return ['retirees', 'image à retirer (plus d\'image chez Books)'];
+                }
+
+                $this->imagesProduit->retirer($produit, memoriser: false);
+
+                return ['retirees', 'image retirée (plus d\'image chez Books)'];
+            }
+
+            return [null, ''];
+        }
+
+        if ($source === $document) {
+            return ['a_jour', 'image déjà à jour'];
+        }
+
+        if ($produit !== null && $produit->image_chemin !== null && $source === null) {
+            return ['a_jour', 'image posée dans Dolibarr, conservée'];
+        }
+
+        // Retirée sans source (image posée puis retirée à la main), ou retirée
+        // alors qu'elle venait de CE document : l'utilisateur n'en veut pas.
+        if ($source === ImageProduitService::MARQUE_RETIREE
+            || $source === ImageProduitService::MARQUE_RETIREE.$document) {
+            return ['a_jour', 'image retirée dans Dolibarr, non reprise'];
+        }
+
+        if ($source === ImageProduitService::MARQUE_REFUS.$document) {
+            return ['refusees', 'image déjà refusée pour ce document, non retéléchargée'];
+        }
+
+        // La simulation compte, elle ne télécharge pas : c'est le réseau et le
+        // quota de Zoho qu'elle doit épargner.
+        if ($simulation || $produit === null) {
+            return ['reprises', 'image à reprendre'];
+        }
+
+        $this->respirer();
+
+        try {
+            $image = $this->zoho->imageArticle((string) ($article['item_id'] ?? ''));
+
+            if ($image === null) {
+                throw new ImageRefusee('Zoho ne rend pas d\'image pour cet article.');
+            }
+
+            $this->imagesProduit->enregistrer($produit, $image['octets'], $document);
+        } catch (ImageRefusee $e) {
+            // Le CONTENU est en cause : retenu, pour ne pas le retélécharger
+            // tant que Books ne change pas d'image.
+            $this->imagesProduit->memoriserRefus($produit, $document);
+
+            return $this->refus($article, $produit, $e);
+        } catch (HttpClientException|RuntimeException $e) {
+            // Le réseau, Zoho ou le disque du serveur : rien n'est retenu, le
+            // prochain import réessaiera.
+            return $this->refus($article, $produit, $e);
+        }
+
+        return ['reprises', 'image reprise'];
+    }
+
+    /** @return array{0: 'refusees', 1: string} */
+    private function refus(array $article, Produit $produit, \Throwable $e): array
+    {
+        Log::warning('Reprise Zoho : image refusée', [
+            'zoho_id' => $article['item_id'] ?? null,
+            'produit_id' => $produit->id,
+            'raison' => $e->getMessage(),
+        ]);
+
+        return ['refusees', 'image refusée : '.$e->getMessage()];
+    }
+
+    /**
+     * Zoho borne ses appels à une centaine par minute : on espace les
+     * téléchargements d'image (ZOHO_PAUSE_IMAGES_MS) plutôt que de se faire
+     * couper au milieu du catalogue.
+     */
+    private function respirer(): void
+    {
+        $pause = (int) config('zoho.books.pause_entre_images_ms', 700) / 1000;
+
+        if ($this->dernierTelechargement !== null && $pause > 0) {
+            $attente = $pause - (microtime(true) - $this->dernierTelechargement);
+
+            if ($attente > 0) {
+                usleep((int) ($attente * 1_000_000));
+            }
+        }
+
+        $this->dernierTelechargement = microtime(true);
     }
 
     /**
@@ -215,7 +391,7 @@ class ImportArticlesZoho
     /**
      * La référence du produit : le SKU quand c'est possible, la séquence sinon.
      *
-     * @return array{0: ?string, 1: string}  le code (null = séquence), et sa raison
+     * @return array{0: ?string, 1: string} le code (null = séquence), et sa raison
      */
     private function codeALui(string $sku, $parCode): array
     {

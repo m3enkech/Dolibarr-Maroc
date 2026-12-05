@@ -12,6 +12,8 @@ use App\Modules\Tiers\Services\TiersService;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Services\VenteService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Tests\Concerns\DisqueLocalIsole;
 use Tests\TestCase;
 
 /**
@@ -23,7 +25,7 @@ use Tests\TestCase;
  */
 class SyntheseTiersTest extends TestCase
 {
-    use RefreshDatabase;
+    use DisqueLocalIsole, RefreshDatabase;
 
     private string $jeton;
 
@@ -198,6 +200,29 @@ class SyntheseTiersTest extends TestCase
         $this->assertSame('400.00', $produits[0]['montant_ht']);
         $this->assertSame(2, $produits[0]['occurrences']);
         $this->assertSame('Toner Konica', $produits[0]['name']);
+        $this->assertNull($produits[0]['image_mini_url'], 'Sans image, pas de lien.');
+    }
+
+    /** L'onglet « Articles » d'un client ou d'un fournisseur montre l'image de chaque article. */
+    public function test_les_articles_echanges_portent_le_lien_de_leur_image(): void
+    {
+        $this->isolerDisqueLocal();
+        $image = imagecreatetruecolor(50, 50);
+        ob_start();
+        imagepng($image);
+        $this->withToken($this->jeton)->post("/api/v1/produits/{$this->produit->id}/image", [
+            'image' => UploadedFile::fake()->createWithContent('toner.png', (string) ob_get_clean()),
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        $this->document(DocumentVente::TYPE_FACTURE, 100);
+
+        $lien = $this->withToken($this->jeton)
+            ->getJson("/api/v1/tiers/{$this->client->id}/produits")
+            ->assertOk()
+            ->json('data.0.image_mini_url');
+
+        $this->assertStringStartsWith("/api/v1/public/produits/{$this->produit->id}/image/mini?", $lien);
+        $this->get($lien)->assertOk();
     }
 
     public function test_un_brouillon_ne_compte_pas_dans_les_articles(): void

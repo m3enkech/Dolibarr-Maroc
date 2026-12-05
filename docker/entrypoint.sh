@@ -36,4 +36,12 @@ fi
 # cache vidé). Sans cela l'application marche… jusqu'à la première écriture.
 chown -R www-data:www-data storage/logs storage/framework bootstrap/cache
 
+# Les fichiers déposés (images de produits…) vivent dans le volume
+# storage/app, qui survit aux redéploiements. Une commande artisan lancée en
+# root (sans `-u www-data`) y créerait un dossier produits/<entreprise> en
+# root:root 0755, et PHP-FPM ne pourrait plus y poser la moindre image. Rejoué
+# à chaque démarrage, ceci répare un tel dossier.
+mkdir -p storage/app/private
+chown -R www-data:www-data storage/app
+
 exec supervisord -c /etc/supervisord.conf

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import ImageProduitChamp, { erreurImage } from '@/components/ImageProduitChamp';
 import SelecteurProduit, { type ProduitChoisi } from '@/components/SelecteurProduit';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -80,7 +81,24 @@ export default function ProduitForm() {
     const { id } = useParams();
     const isEdit = id !== undefined;
     const navigate = useNavigate();
+    const location = useLocation();
     const queryClient = useQueryClient();
+    // Image choisie AVANT la création : envoyée juste après (le produit doit
+    // exister pour la recevoir).
+    const [imageEnAttente, setImageEnAttente] = useState<File | null>(null);
+    // Refus de cet envoi, rapporté par la création qui a basculé ici. Recopié
+    // dans un état local puis RETIRÉ de l'historique : history.state survit à
+    // F5 et au bouton Précédent, et le refus reviendrait sous le champ alors
+    // qu'une bonne image a été posée depuis.
+    const [erreurImageTransmise, setErreurImageTransmise] = useState<string | null>(null);
+    useEffect(() => setErreurImageTransmise(null), [id]);
+    useEffect(() => {
+        const transmise = (location.state as { erreurImage?: string } | null)?.erreurImage;
+        if (transmise) {
+            setErreurImageTransmise(transmise);
+            navigate(location.pathname, { replace: true, state: null });
+        }
+    }, [location.state, location.pathname, navigate]);
     const [form, setForm] = useState<ProduitFormData>(emptyForm);
     const [composants, setComposants] = useState<ComposantRow[]>([]);
     const [error, setError] = useState<string | null>(null);
@@ -208,7 +226,7 @@ export default function ProduitForm() {
     const mutation = useMutation({
         mutationFn: (payload: Record<string, unknown>) =>
             isEdit ? api.put(`/produits/${id}`, payload) : api.post('/produits', payload),
-        onSuccess: (_reponse, payload) => {
+        onSuccess: async (reponse, payload) => {
             queryClient.invalidateQueries({ queryKey: ['produits'] });
             queryClient.invalidateQueries({ queryKey: ['produits-count'] });
             // Les recherches des sélecteurs d'article (et la fiche relue d'un
@@ -222,6 +240,23 @@ export default function ProduitForm() {
                 for (const cle of ['stock-niveaux', 'stock-mouvements', 'stock-alertes', 'pilotage', 'entrepots']) {
                     queryClient.invalidateQueries({ queryKey: [cle] });
                 }
+            }
+            // L'image choisie à la création part maintenant. Refusée, le produit
+            // existe déjà : on ouvre SA fiche, le refus affiché sous le champ,
+            // plutôt que de perdre l'utilisateur sur la liste.
+            const cree = (reponse.data as { data?: Produit })?.data;
+            if (!isEdit && imageEnAttente && cree) {
+                const donnees = new FormData();
+                donnees.append('image', imageEnAttente);
+                try {
+                    await api.post(`/produits/${cree.id}/image`, donnees);
+                } catch (err) {
+                    navigate(`/catalogue/${cree.id}`, {
+                        state: { erreurImage: erreurImage(err, t("L'image n'a pas pu être enregistrée.")) },
+                    });
+                    return;
+                }
+                queryClient.invalidateQueries({ queryKey: ['produits'] });
             }
             navigate('/catalogue');
         },
@@ -464,6 +499,25 @@ export default function ProduitForm() {
                         <span className="font-semibold tabular-nums">{formatMAD(ttc)}</span>
                     </div>
                 </fieldset>
+
+                {(!isEdit || existing) && (
+                    <ImageProduitChamp
+                        produit={existing}
+                        nom={form.name}
+                        fichierEnAttente={isEdit ? null : imageEnAttente}
+                        onFichierEnAttente={setImageEnAttente}
+                        erreurExterne={erreurImageTransmise}
+                        onProduitMisAJour={() => {
+                            // Listes, caisse, sélecteurs : la miniature change partout.
+                            // PAS la fiche relue (`produit-detail`) : la remplacer
+                            // réinitialiserait le formulaire, et des modifications
+                            // pas encore enregistrées seraient perdues.
+                            for (const cle of ['produits', 'pos-produits', 'selecteur-produit', 'selecteur-produit-fiche']) {
+                                queryClient.invalidateQueries({ queryKey: [cle] });
+                            }
+                        }}
+                    />
+                )}
 
                 {form.type === 'kit' && (
                     <fieldset className="min-w-0 rounded-xl bg-white p-5 shadow-sm">

@@ -191,6 +191,23 @@ class LimitesDeDebit
                 ->after(fn (Response $reponse) => $reponse->getStatusCode() === Response::HTTP_OK)
                 ->response(self::refusEnTexte()),
         ]);
+
+        // --- Images de produits, lues par lien signé. ---
+        //
+        // Une grille de caisse ou une page du catalogue charge des dizaines de
+        // miniatures à la fois : compter les SUCCÈS couperait les images d'un
+        // utilisateur légitime au deuxième écran. On ne compte que les REFUS
+        // (signature fausse, image introuvable) : c'est la marque de celui qui
+        // tâtonne, et lui seul a à attendre.
+        //
+        // SAUF le lien expiré (410) : il a été correctement signé, donc remis
+        // par l'application elle-même. Une caisse ouverte depuis le matin en
+        // produit des dizaines en défilant sa grille ; les compter fermerait
+        // les images de tous les postes derrière la même sortie NAT.
+        RateLimiter::for('image-produit', fn (Request $r) => Limit::perMinute(60)
+            ->by('image-produit:'.$r->ip())
+            ->after(fn (Response $reponse) => $reponse->getStatusCode() >= 400
+                && $reponse->getStatusCode() !== Response::HTTP_GONE));
     }
 
     /**

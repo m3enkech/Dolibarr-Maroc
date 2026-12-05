@@ -37,4 +37,9 @@ storage/logs/*
 storage/framework/cache/*
 storage/framework/sessions/*
 storage/framework/views/*
+# Fichiers déposés en local (images de produits de test…) : en production ils
+# vivent dans le volume `app-storage`, qui masque ce dossier de toute façon —
+# mais une image construite les emporterait, lisibles par quiconque la tire.
+storage/app/private/*
+storage/app/public/*
 README.md

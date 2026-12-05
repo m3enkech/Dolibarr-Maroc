@@ -40,10 +40,15 @@ FROM php:8.4-fpm-alpine AS runtime
 # lettres exigée par l'article 145 du CGI sort « Seven hundred twenty dirhams »
 # sur une facture marocaine. Rien ne le signale : seule une vérification sur
 # l'image construite le révèle (scripts/deploy-vps.sh la fait).
+#
+# GD avec WebP : les images de produits sont ré-encodées en WebP (deux à trois
+# fois plus légères qu'en JPEG à qualité égale). Sans `--with-webp`, GD ne sait
+# pas en écrire et l'application retombe sur le JPEG — sans erreur, mais plus
+# lourd. `libwebp` reste au runtime : l'extension s'y lie dynamiquement.
 RUN set -eux; \
-    apk add --no-cache nginx supervisor gettext libpq icu-libs icu-data-full libzip libpng freetype libjpeg-turbo oniguruma; \
-    apk add --no-cache --virtual .build-deps $PHPIZE_DEPS postgresql-dev icu-dev libzip-dev libpng-dev freetype-dev libjpeg-turbo-dev oniguruma-dev; \
-    docker-php-ext-configure gd --with-freetype --with-jpeg; \
+    apk add --no-cache nginx supervisor gettext libpq icu-libs icu-data-full libzip libpng freetype libjpeg-turbo libwebp oniguruma; \
+    apk add --no-cache --virtual .build-deps $PHPIZE_DEPS postgresql-dev icu-dev libzip-dev libpng-dev freetype-dev libjpeg-turbo-dev libwebp-dev oniguruma-dev; \
+    docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp; \
     docker-php-ext-install -j"$(nproc)" pdo_pgsql gd zip intl bcmath mbstring opcache; \
     apk del .build-deps
 
