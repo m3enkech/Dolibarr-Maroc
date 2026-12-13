@@ -260,17 +260,188 @@ années-là.
 
 ### La traçabilité
 
-`tiers`, `produits` et `documents_vente` portent `source_systeme` + `source_id`,
+`tiers`, `produits`, `documents_vente` — et pour les achats `documents_achat`,
+`paiements_fournisseur`, `operations_tresorerie` — portent `source_systeme` + `source_id`,
 sous index unique par entreprise. C'est ce qui rend les trois imports rejouables :
 au second passage, le rapprochement ne devine plus — il reconnaît.
 
-## 5. Ce que ce module ne fait pas
+## 5. Importer les achats
+
+Factures fournisseurs (`bills`), leurs règlements, dépenses hors facture
+(`expenses`). Sans eux le CPC n'a que des produits : un résultat égal au chiffre
+d'affaires, des dettes fournisseurs à zéro.
+
+À jouer **après** `zoho:import-tiers` (les fournisseurs) et `zoho:import-articles`.
+
+> ⚠️ **Le jeton doit couvrir les achats.** Le scope de la section 1 ne lit que
+> contacts, factures et réglages. Engendrez un nouveau jeton avec, en plus :
+> `ZohoBooks.bills.READ,ZohoBooks.expenses.READ,ZohoBooks.debitnotes.READ,ZohoBooks.vendorpayments.READ,ZohoBooks.banking.READ,ZohoBooks.accountants.READ`
+> (factures fournisseurs, dépenses, avoirs fournisseurs, règlements fournisseurs, comptes de banque, plan des comptes).
+> Un scope manquant ne fait pas échouer l'import en silence : le bilan l'affiche en
+> avertissement (« types des comptes de paiement illisibles — scope ZohoBooks.banking.READ ? »).
+
+### a. Vérifier la correspondance des comptes
+
+Chaque ligne d'achat de Books est rangée dans un compte (« Rent Expense »,
+« Office Supplies »…). Il lui faut son compte CGNC. Une **proposition par
+défaut** est versionnée dans `config/zoho.php` (clés `comptes` et
+`tresorerie`) ; chaque entreprise la corrige compte par compte, sa décision est
+rangée en base (`correspondances_comptes`) et l'emporte.
+
+```bash
+php artisan zoho:comptes books@mediadesk.local                       # le tableau, depuis le plan des comptes de Books
+php artisan zoho:comptes books@mediadesk.local --hors-ligne          # sans appeler Books
+php artisan zoho:comptes books@mediadesk.local --associer="Lodging=6131" --associer="Other Expenses=6126"
+php artisan zoho:comptes books@mediadesk.local --associer="Uncategorized="   # aucune : refuser ces pièces
+php artisan zoho:comptes books@mediadesk.local --retirer="Lodging"           # revenir à la proposition
+```
+
+**Un compte sans correspondance fait REFUSER la pièce** — jamais de compte
+d'attente silencieux. La simulation les rassemble dans un tableau « Comptes de
+Books sans correspondance CGNC », avec le nombre de pièces bloquées.
+
+> **Chez Media Desk, « Lodging » est un loyer.** Les 56 dépenses de Books
+> (mai 2022 → décembre 2026) sont toutes sous « Lodging », 6 000 MAD le 1er de
+> chaque mois, payées par la banque « BP », sans TVA — environ 336 000 MAD.
+> La proposition n'a donc **aucune** correspondance pour « Lodging » : le sens
+> de Books (6143, hébergement en déplacement) rangerait un loyer dans les
+> déplacements, et le choisir à la place de l'entreprise serait un rangement
+> silencieux. Ces dépenses sont **refusées** tant que rien n'est décidé ; pour
+> Media Desk, très probablement `--associer="Lodging=6131"` (Locations et
+> charges locatives). Si le bailleur est une personne physique, pensez à la
+> **retenue à la source** sur les loyers, que la reprise ne calcule pas.
+
+#### Le droit à déduction de la TVA
+
+Une taxe de Books est déductible par défaut (34552 sur charges, 34551 sur
+immobilisations). La clé `taxes` de `config/zoho.php` liste celles qui sont
+**à trancher** : « TVA GASOIL » — l'art. 106-I du CGI exclut du droit à
+déduction les produits pétroliers qui ne sont ni matière première ni source
+d'énergie de la production (le carburant d'une agence ; pas celui d'un
+transporteur). Une pièce qui porte une taxe à trancher est refusée.
+
+```bash
+php artisan zoho:comptes books@mediadesk.local --tva="TVA GASOIL=non-deductible"   # TVA laissée dans la charge
+php artisan zoho:comptes books@mediadesk.local --tva="TVA GASOIL=deductible"
+php artisan zoho:comptes books@mediadesk.local --tva="TVA GASOIL="                 # revenir à la proposition
+```
+
+Non déductible, la TVA reste sur la facture (le document montre ce que le
+fournisseur a facturé) mais l'écriture la passe dans le compte de charge de la
+ligne. Le nom de la taxe vient de la ligne (`tax_name`), sinon de
+`/settings/taxes` par son identifiant.
+
+Le taux doit être du barème du CGI (0, 7, 10, 14, 20 %) : un taux de 15 % est
+refusé, sur une facture comme sur une dépense.
+
+### b. Importer
+
+```bash
+php artisan zoho:import-achats books@mediadesk.local --simulation --journal=reprise-achats.csv
+php artisan zoho:import-achats books@mediadesk.local --journal=reprise-achats.csv
+```
+
+| Option | Effet |
+| --- | --- |
+| `--simulation` | joue tout (factures, règlements, dépenses) puis **annule** |
+| `--depuis=2024-01-01` | ne reprend que les pièces **datées** de ce jour ou après (date AAAA-MM-JJ vérifiée). Borne la date de la pièce, pas celle du règlement : un règlement récent d'une facture plus ancienne n'est ajouté que par un rejeu sans `--depuis`, qui est aussi le seul à rechercher les factures supprimées chez Books |
+| `--sans-paiements` | aucun règlement fournisseur — un rejeu sans l'option les ajoutera |
+| `--sans-depenses` | ne reprend pas les dépenses hors facture |
+| `--journal=…csv` | une ligne par pièce : `piece;zoho_id;numero;date;fournisseur;total;ht;tva;action;raison` |
+
+Le bilan sépare factures (reprises / complétées / déjà présentes / ignorées /
+refusées, HT, TVA, TTC), règlements (nombre, montant, refusés) et dépenses.
+
+### Ce que devient chaque pièce
+
+**Facture fournisseur** → `documents_achat` de type facture, validée (sans
+`valider()`), numéro Dolibarr `FF-…`, numéro de Books dans `ref_fournisseur`.
+Les lignes retrouvent leur article quand l'`item_id` est connu, sinon restent
+des libellés. Écriture au journal **AC** :
+
+| | Compte |
+| --- | --- |
+| D | compte CGNC de **chaque ligne** (sa correspondance), HT — plus sa TVA si elle n'est pas déductible |
+| D | 34552 TVA récupérable sur charges (mapping `tva_recuperable`) |
+| D | 34551 TVA récupérable sur immobilisations (lignes en 22xx / 23xx) |
+| C | 4411 Fournisseurs, TTC, au tiers |
+
+Le TTC **et la TVA** de Books sont contrôlés : une TVA perdue en route (ligne
+sans taux, taxe sans `tax_percentage`) fait refuser la pièce au lieu de glisser
+dans la charge. Le budget toléré est celui de l'arrondi **effectivement fait**
+(prix unitaire ramené à deux décimales, taux de remise, montant de chaque
+ligne) : un prix déjà à deux décimales n'en produit presque aucun. Une
+**remise d'en-tête** de Books (`discount`, hors `item_level`) est refusée,
+jamais confondue avec un arrondi.
+
+**Avoir imputé à une facture** : Books la dit soldée, mais le module Achats n'a
+pas d'avoir. La facture est reprise, son reste dû Dolibarr dépasse celui de
+Books du montant de l'avoir (gardé dans `source_solde_par_avoir`), le journal le
+chiffre et le bilan le totalise. À solder par une OD (D 4411 / C charge et TVA).
+Le rejeu ne relit pas ces factures pour un règlement qui n'existe pas.
+
+**Règlement en espèces** d'au moins 5 000 MAD sur une facture taxée : signalé
+(art. 106-II du CGI, TVA non déductible), à régulariser. Une **dépense** réglée
+en espèces au-delà du seuil passe directement sa TVA dans la charge.
+
+**Règlement** (`payments` du détail du bill) → règlement de la facture
+(`paiements_fournisseur`), écriture **BQ** 4411 / trésorerie. La trésorerie
+vient du compte « Paid Through » : « BP » (type *bank*) → banque par défaut
+5141, « Petty Cash » → caisse 5161 ; une caisse règle en espèces, une banque
+selon le libellé de Books (chèque, virement, carte, sinon « autre »).
+
+**Dépense** → dépense de trésorerie (lot 2, `OperationsDiversesService`) : même
+écriture et mêmes contrôles qu'une saisie à l'écran (exercice ouvert, caisse
+jamais créditrice, taux du CGI). Une dépense ventilée sur plusieurs comptes ou
+plusieurs taux est refusée (une dépense de trésorerie n'a qu'une contrepartie).
+
+**Avoir fournisseur** (`vendorcredits`) → **signalé, non repris** : le module
+Achats n'a pas d'avoir fournisseur. À passer en OD.
+
+**Règlement fournisseur non imputé** (`vendorpayments` dont une partie n'est
+affectée à aucune facture : avance, acompte, trop-versé) → **signalé, non
+repris**, montant compris : la trésorerie de Dolibarr dépasse le relevé
+d'autant, à saisir en OD (D 4091 / C 5141).
+
+**Brouillons et pièces annulées** → ignorés, sans appel réseau. Une facture
+annulée **après** sa reprise, ou que Books ne liste plus (supprimée), est
+**signalée** : elle est toujours dans la comptabilité de Dolibarr.
+
+### Les partis pris
+
+Ceux des ventes — le total de Books fait foi (écart toléré = ce que l'arrondi du
+prix unitaire peut produire, absorbé sur la plus grosse ligne et signalé ;
+au-delà, pièce refusée), simulation par le vrai chemin, exercice clos → pièce
+refusée sans arrêter l'import, annuaire en mémoire alimenté après commit — plus
+trois :
+
+1. **Le compte vient de la ligne, pas de l'article.** L'écriture est faite par
+   la reprise, ligne à ligne, et non par `ComptaService::ecrireAchat` qui
+   déduit le compte de la catégorie d'article.
+2. **Pas de `valider()`** : ni entrée en stock, ni fiche d'immobilisation, ni
+   prix d'achat mis à jour. Une immobilisation reprise est au bilan (2xxx) mais
+   **pas au registre** : à y saisir pour l'amortir.
+3. **Chaque règlement a son `source_id`** (`bill_payment_id`). Le rejeu
+   **ajoute** les règlements manquants à une facture déjà reprise — y compris
+   après un passage `--sans-paiements`, le défaut connu de la reprise des
+   ventes. Pour ne pas relire chaque facture, le détail n'est rappelé que si
+   « total − solde − avoirs imputés » chez Books dépasse ce qui est déjà
+   repris. Si ce rappel échoue (réseau, 429), la facture est comptée en
+   règlement **refusé** et figure au tableau des refus.
+
+Refus supplémentaires : fournisseur introuvable (aucun tiers créé au passage :
+jouez `zoho:import-tiers`), pièce en devise, doublon probable d'une facture
+déjà dans Dolibarr (même fournisseur, même numéro, même montant) — saisie à la
+main, **ou reprise de Books sous un autre `bill_id`** (supprimée puis
+ressaisie chez Books) —, facture de total nul ou négatif.
+
+## 6. Ce que ce module ne fait pas
 
 - Aucune écriture vers Zoho : l'échange est à sens unique.
 - Aucune synchronisation continue. C'est une **reprise d'historique**, déclenchée
   à la main. Une synchronisation courante demanderait une tâche planifiée et une
   stratégie de conflits, qui n'existent pas ici.
-- Les **factures d'achat** (`bills`), les devis et les commandes ne sont pas
-  repris : seules les factures de vente le sont.
+- Les devis, bons de commande (ventes comme achats) et avoirs fournisseurs ne
+  sont pas repris.
 - Le **stock de départ** n'est pas repris — Books n'en tenait pas. Il s'établit
   par un inventaire.

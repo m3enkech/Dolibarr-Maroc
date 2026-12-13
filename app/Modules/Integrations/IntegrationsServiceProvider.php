@@ -2,6 +2,8 @@
 
 namespace App\Modules\Integrations;
 
+use App\Modules\Integrations\Console\CorrespondanceComptesZohoCommand;
+use App\Modules\Integrations\Console\ImporterAchatsZohoCommand;
 use App\Modules\Integrations\Console\ImporterArticlesZohoCommand;
 use App\Modules\Integrations\Console\ImporterFacturesZohoCommand;
 use App\Modules\Integrations\Console\ImporterTiersZohoCommand;
@@ -27,6 +29,9 @@ class IntegrationsServiceProvider extends ServiceProvider
                 ImporterTiersZohoCommand::class,
                 ImporterArticlesZohoCommand::class,
                 ImporterFacturesZohoCommand::class,
+                // Les achats ont besoin des fournisseurs, et de la correspondance des comptes.
+                CorrespondanceComptesZohoCommand::class,
+                ImporterAchatsZohoCommand::class,
             ]);
         }
     }

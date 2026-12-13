@@ -87,6 +87,91 @@ class ZohoBooksClient
     }
 
     /**
+     * Les factures fournisseurs (« bills »), éventuellement bornées dans le temps.
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function facturesFournisseurs(array $filtres = []): Generator
+    {
+        yield from $this->paginer('/bills', 'bills', $filtres);
+    }
+
+    /** Le détail d'une facture fournisseur : ses lignes ET ses règlements. */
+    public function factureFournisseur(string $id): array
+    {
+        return $this->detail('/bills/'.rawurlencode($id), 'bill');
+    }
+
+    /**
+     * Les avoirs fournisseurs (« vendor credits »).
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function avoirsFournisseurs(array $filtres = []): Generator
+    {
+        yield from $this->paginer('/vendorcredits', 'vendorcredits', $filtres);
+    }
+
+    /**
+     * Les règlements fournisseurs (« vendor payments ») — lus pour repérer
+     * ceux qui ne sont imputés à aucune facture (avances, trop-versés).
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function reglementsFournisseurs(array $filtres = []): Generator
+    {
+        yield from $this->paginer('/vendorpayments', 'vendorpayments', $filtres);
+    }
+
+    /**
+     * Les taxes de l'organisation : le nom d'une taxe quand une pièce n'en
+     * donne que l'identifiant.
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function taxes(): Generator
+    {
+        yield from $this->paginer('/settings/taxes', 'taxes');
+    }
+
+    /**
+     * Les dépenses hors facture (« expenses »).
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function depenses(array $filtres = []): Generator
+    {
+        yield from $this->paginer('/expenses', 'expenses', $filtres);
+    }
+
+    /** Le détail d'une dépense, avec ses lignes et sa TVA. */
+    public function depense(string $id): array
+    {
+        return $this->detail('/expenses/'.rawurlencode($id), 'expense');
+    }
+
+    /**
+     * Le plan des comptes de l'organisation.
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function planComptable(): Generator
+    {
+        yield from $this->paginer('/chartofaccounts', 'chartofaccounts', ['filter_by' => 'AccountType.All']);
+    }
+
+    /**
+     * Les comptes de banque et de caisse — pour savoir de quel TYPE est le
+     * compte « Paid Through » d'un règlement.
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function comptesBancaires(): Generator
+    {
+        yield from $this->paginer('/bankaccounts', 'bankaccounts', ['filter_by' => 'Status.All']);
+    }
+
+    /**
      * L'image d'un article : ses octets et le type annoncé par Zoho, ou null
      * quand l'article n'en a pas (404).
      *
@@ -175,6 +260,25 @@ class ZohoBooksClient
     }
 
     /* ------------------------------------------------------------------ */
+
+    /** Un enregistrement seul ; un refus remonte statut et message de Zoho. */
+    private function detail(string $chemin, string $cle): array
+    {
+        $reponse = $this->requete()->get($this->url($chemin), [
+            'organization_id' => config('zoho.books.organization_id'),
+        ]);
+
+        if ($reponse->failed()) {
+            throw new RuntimeException(sprintf(
+                'Zoho Books a refusé %s : %s %s',
+                $chemin,
+                $reponse->status(),
+                (string) $reponse->json('message', ''),
+            ));
+        }
+
+        return (array) $reponse->json($cle, []);
+    }
 
     /**
      * @return Generator<int, array<string, mixed>>
