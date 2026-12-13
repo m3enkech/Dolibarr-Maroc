@@ -23,6 +23,17 @@ class DocumentPdfService
     }
 
     /**
+     * Le MÊME modèle, rendu en HTML pour la page d'impression du navigateur.
+     * `web` n'ajoute que des règles d'écran et d'impression que DomPDF ne voit
+     * jamais : la feuille imprimée depuis le navigateur dit exactement ce que
+     * dit le PDF.
+     */
+    public function html(DocumentVente $document): string
+    {
+        return view('pdf.document-vente', $this->donneesVue($document) + ['web' => true])->render();
+    }
+
+    /**
      * Ce que reçoit la vue `pdf.document-vente` — public pour que les tests
      * lisent le HTML exact que DomPDF met en page (le PDF compressé ne se lit pas).
      *

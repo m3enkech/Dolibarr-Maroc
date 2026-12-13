@@ -215,7 +215,9 @@ export default function ApercuVente({
                         </div>
                         {doc.reste_a_payer !== undefined && doc.statut !== 'brouillon' && (
                             <div className="flex items-baseline justify-between gap-3 pt-1">
-                                <span className="text-slate-500">{t('Reste à payer')}</span>
+                                <span className="text-slate-500">
+                                    {doc.type === 'avoir' ? t('Reste à rembourser') : t('Reste à payer')}
+                                </span>
                                 <span
                                     className={`tabular-nums font-medium ${
                                         Number(doc.reste_a_payer) > 0 ? 'text-amber-700' : 'text-emerald-700'

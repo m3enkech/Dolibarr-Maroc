@@ -174,6 +174,8 @@ export interface Paiement {
     remise_id?: number | null;
     /** Chèque reçu constaté déjà remis par une écriture manuelle (avant les bordereaux). */
     remis_hors_bordereau?: boolean;
+    /** Règlement fournisseur payé par un associé de sa poche : le compte courant crédité (4463), aucune trésorerie. */
+    compte_contrepartie?: { code: string; libelle: string } | null;
 }
 
 export interface DocumentVente {

@@ -152,7 +152,9 @@ export default function AchatDetail() {
         (doc.type === 'reception' && doc.statut === 'valide');
     // La colonne « Compte » n'apparaît qu'une fois un règlement passé sur un
     // compte CHOISI : avec une seule banque et une seule caisse, rien ne change.
-    const avecCompte = doc.paiements?.some((p) => p.compte_tresorerie) ?? false;
+    // Un règlement par compte courant d'associé l'affiche aussi : il n'a pas
+    // de trésorerie, et « Par défaut » mentirait.
+    const avecCompte = doc.paiements?.some((p) => p.compte_tresorerie || p.compte_contrepartie) ?? false;
 
     const btn = 'rounded-md px-3 py-1.5 text-sm font-medium transition';
     const btnPrimary = `${btn} bg-emerald-600 text-white hover:bg-emerald-700`;
@@ -190,6 +192,11 @@ export default function AchatDetail() {
                         </p>
                     </div>
                     <div className="flex flex-wrap justify-end gap-2">
+                        {/* La fiche achat n'a pas de menu « Plus » : l'impression
+                            se range à côté du PDF. */}
+                        <Link to={`/achats/${doc.id}/impression`} className={btnSecondary}>
+                            🖨 Imprimer
+                        </Link>
                         <button onClick={telechargerPdf} className={btnSecondary}>
                             ⬇ PDF
                         </button>
@@ -368,7 +375,13 @@ export default function AchatDetail() {
                                                     <td className="py-2 pe-3 text-slate-500">{paiement.reference ?? '—'}</td>
                                                     {avecCompte && (
                                                         <td className="py-2 pe-3 text-slate-600">
-                                                            <LibelleCompteReglement compte={paiement.compte_tresorerie} />
+                                                            {paiement.compte_contrepartie ? (
+                                                                <span title={paiement.compte_contrepartie.libelle}>
+                                                                    Compte courant d'associé ({paiement.compte_contrepartie.code})
+                                                                </span>
+                                                            ) : (
+                                                                <LibelleCompteReglement compte={paiement.compte_tresorerie} />
+                                                            )}
                                                         </td>
                                                     )}
                                                     <td className="whitespace-nowrap py-2 text-right tabular-nums font-medium text-slate-900">

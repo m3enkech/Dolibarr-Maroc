@@ -46,6 +46,9 @@ class CorrespondanceComptesZoho
 
     public const NON_DEDUCTIBLE = 'non_deductible';
 
+    /** Les types de comptes de Books d'où part un paiement (« Paid Through »). */
+    public const TYPES_PAIEMENT = ['bank', 'cash', 'payment_clearing', 'credit_card'];
+
     /** @var array<int, array<string, ?string>> décisions de l'entreprise, par entreprise puis par clé */
     private array $decisions = [];
 
@@ -239,6 +242,28 @@ class CorrespondanceComptesZoho
     }
 
     /**
+     * Ce qui a payé : une banque ou une caisse de l'entreprise, OU le compte
+     * courant d'un associé (4463) quand l'entreprise a décidé que ce compte de
+     * paiement de Books (« Petty Cash » chez Media Desk) est l'argent d'un
+     * associé, pas une caisse : aucune trésorerie n'a alors bougé.
+     *
+     * @param  ?string  $typeZoho  le type que Books donne au compte (bank, cash…), s'il est connu
+     *
+     * @throws RuntimeException
+     */
+    public function moyenDePaiement(string $nomZoho, ?string $typeZoho): CompteTresorerie|Compte
+    {
+        $nom = trim($nomZoho) !== '' ? trim($nomZoho) : '(sans compte de paiement)';
+        ['code' => $code] = $this->resoudre($nom, 'tresorerie');
+
+        if ($code !== null && Compte::estCompteCourantAssocie($code)) {
+            return $this->compteActif($code, $nom);
+        }
+
+        return $this->tresorerie($nomZoho, $typeZoho);
+    }
+
+    /**
      * La banque ou la caisse d'où est parti l'argent.
      *
      * @param  ?string  $typeZoho  le type que Books donne au compte (bank, cash…), s'il est connu
@@ -273,7 +298,8 @@ class CorrespondanceComptesZoho
 
         if ($tresorerie === null) {
             throw new RuntimeException(sprintf(
-                'compte de paiement Zoho « %s » associé à %s, qui n\'est ni une banque ni une caisse active',
+                'compte de paiement Zoho « %s » associé à %s, qui n\'est ni une banque ni une caisse active, '
+                .'ni un compte courant d\'associé (4463)',
                 $nom,
                 $compte->code,
             ));
@@ -286,9 +312,18 @@ class CorrespondanceComptesZoho
      * Enregistre la décision de l'entreprise. `$code` null = « aucune
      * correspondance, refusez ».
      *
-     * @throws InvalidArgumentException code absent du plan
+     * Un COMPTE DE PAIEMENT de Books (type bank, cash… ou listé sous
+     * `tresorerie` dans config/zoho.php) ne peut répondre qu'à une trésorerie
+     * (classe 5) ou au compte courant d'un associé (4463 et sous-comptes) :
+     * l'argent est sorti de l'entreprise ou de la poche d'un associé, de nulle
+     * part ailleurs. Aucun autre compte de tiers (classe 4) n'est accepté, pour
+     * aucun compte de Books.
+     *
+     * @param  ?string  $typeZoho  le type que Books donne au compte, s'il est connu
+     *
+     * @throws InvalidArgumentException code absent du plan, ou interdit pour ce compte
      */
-    public function associer(string $nomZoho, ?string $code): CorrespondanceCompte
+    public function associer(string $nomZoho, ?string $code, ?string $typeZoho = null): CorrespondanceCompte
     {
         $nom = trim($nomZoho);
         $cle = self::cle($nom);
@@ -300,10 +335,13 @@ class CorrespondanceComptesZoho
         if ($code !== null) {
             $code = trim($code);
             $this->compta->initialiserPlanComptable();
+            $compte = Compte::where('code', $code)->first();
 
-            if (! Compte::where('code', $code)->exists()) {
+            if ($compte === null) {
                 throw new InvalidArgumentException("Le compte {$code} n'existe pas au plan comptable de l'entreprise.");
             }
+
+            $this->exigerCompteAdmis($nom, $compte, $typeZoho);
         }
 
         $correspondance = CorrespondanceCompte::updateOrCreate(
@@ -314,6 +352,49 @@ class CorrespondanceComptesZoho
         $this->oublier();
 
         return $correspondance;
+    }
+
+    /** Un compte de Books de ce type est-il un compte de PAIEMENT (« Paid Through ») ? */
+    public function estCompteDePaiement(string $nomZoho, ?string $typeZoho = null): bool
+    {
+        return in_array((string) $typeZoho, self::TYPES_PAIEMENT, true) || $this->estListe($nomZoho, 'tresorerie');
+    }
+
+    /** @throws InvalidArgumentException */
+    private function exigerCompteAdmis(string $nom, Compte $compte, ?string $typeZoho): void
+    {
+        $associe = Compte::estCompteCourantAssocie($compte->code);
+
+        if ($this->estCompteDePaiement($nom, $typeZoho)) {
+            if ($compte->classe !== 5 && ! $associe) {
+                throw new InvalidArgumentException(sprintf(
+                    '« %s » est un compte de paiement : seule une trésorerie (classe 5) ou un compte courant '
+                    .'d\'associé (4463) peut lui répondre, pas %s.',
+                    $nom,
+                    $compte->code,
+                ));
+            }
+
+            return;
+        }
+
+        if ($compte->classe === 4 && ! $associe) {
+            throw new InvalidArgumentException(sprintf(
+                'Le compte de tiers %s ne peut répondre à aucun compte de Books : seul le compte courant d\'associé '
+                .'(4463), et pour un compte de paiement seulement.',
+                $compte->code,
+            ));
+        }
+
+        // Type connu, et ce n'est pas un compte de paiement : 4463 n'y a pas sa place.
+        if ($associe && $typeZoho !== null && $typeZoho !== '') {
+            throw new InvalidArgumentException(sprintf(
+                '« %s » (%s) n\'est pas un compte de paiement de Books : le compte courant d\'associé %s ne peut lui répondre.',
+                $nom,
+                $typeZoho,
+                $compte->code,
+            ));
+        }
     }
 
     /** Revient à la proposition par défaut pour ce compte. */
@@ -351,7 +432,7 @@ class CorrespondanceComptesZoho
             }
 
             $vus[self::cle($nom)] = true;
-            $famille = in_array($type, ['bank', 'cash', 'payment_clearing', 'credit_card'], true) ? 'tresorerie' : 'comptes';
+            $famille = in_array($type, self::TYPES_PAIEMENT, true) ? 'tresorerie' : 'comptes';
             $lignes[] = $this->ligne($nom, $type, $famille);
         }
 

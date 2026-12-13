@@ -261,7 +261,8 @@ années-là.
 ### La traçabilité
 
 `tiers`, `produits`, `documents_vente` — et pour les achats `documents_achat`,
-`paiements_fournisseur`, `operations_tresorerie` — portent `source_systeme` + `source_id`,
+`paiements_fournisseur`, `operations_tresorerie`, `ecritures` (dépense payée par un
+associé) — portent `source_systeme` + `source_id`,
 sous index unique par entreprise. C'est ce qui rend les trois imports rejouables :
 au second passage, le rapprochement ne devine plus — il reconnaît.
 
@@ -310,6 +311,26 @@ Books sans correspondance CGNC », avec le nombre de pièces bloquées.
 > Media Desk, très probablement `--associer="Lodging=6131"` (Locations et
 > charges locatives). Si le bailleur est une personne physique, pensez à la
 > **retenue à la source** sur les loyers, que la reprise ne calcule pas.
+
+#### Un compte de paiement tenu par un associé : « Petty Cash » → 4463
+
+Chez Media Desk, « Petty Cash » n'est pas une caisse de l'entreprise : c'est
+l'argent qu'un associé avance de sa poche (décision du 2026-12-13). Ce qu'il
+paie va donc au **compte courant d'associé** (4463 « Associés — comptes
+courants créditeurs », au plan livré ; un sous-compte 44631… convient aussi) :
+
+```bash
+php artisan zoho:comptes books@mediadesk.local --associer="Petty Cash=4463"
+```
+
+Un **compte de paiement** de Books (type *bank*, *cash*, *payment_clearing*,
+*credit_card*, ou listé sous `tresorerie` dans `config/zoho.php`) ne peut
+répondre qu'à une **trésorerie** (classe 5) ou au **compte courant d'associé**
+(4463…). Tout autre compte est refusé par `zoho:comptes` (`Petty Cash=4411`,
+`Petty Cash=6131`), comme tout compte de tiers de classe 4 autre que 4463 pour
+n'importe quel compte de Books, et 4463 pour un compte de Books dont le type
+connu n'est pas un compte de paiement. La proposition versionnée garde
+« Petty Cash » → 5161 : passer à 4463 est une décision d'entreprise.
 
 #### Le droit à déduction de la TVA
 
@@ -389,6 +410,22 @@ en espèces au-delà du seuil passe directement sa TVA dans la charge.
 vient du compte « Paid Through » : « BP » (type *bank*) → banque par défaut
 5141, « Petty Cash » → caisse 5161 ; une caisse règle en espèces, une banque
 selon le libellé de Books (chèque, virement, carte, sinon « autre »).
+
+**Payé par un associé, de sa poche** — le compte « Paid Through » associé au
+compte courant d'associé (voir ci-dessous) : aucune trésorerie ne bouge.
+
+| Pièce | Écriture (journal **OD**) | Trace |
+| --- | --- | --- |
+| Dépense | D charge HT + D 34552 (34551 pour 22xx/23xx) TVA / C 4463 TTC | l'écriture porte `source_id` = `expense_id` ; aucune `operations_tresorerie`, donc pas de contrôle « caisse jamais créditrice » |
+| Règlement de facture | D 4411 (au fournisseur) / C 4463 | `paiements_fournisseur` sans trésorerie, `compte_contrepartie_id` = 4463 ; le reste dû baisse comme pour tout règlement |
+
+La fiche de la facture affiche « Compte courant d'associé (4463) » dans la
+colonne « Compte » du règlement ; le grand livre, le libellé « Règlement
+fournisseur FF-… — réglé par compte courant d'associé (4463) ». Le seuil des
+espèces (art. 106-II) s'applique aussi : une dépense que Books dit réglée en
+*Cash* pour 5 000 MAD ou plus garde sa TVA dans la charge. Le bilan de
+`zoho:import-achats` (simulation comprise) compte à part les dépenses et
+règlements passés au compte courant, et leur montant.
 
 **Dépense** → dépense de trésorerie (lot 2, `OperationsDiversesService`) : même
 écriture et mêmes contrôles qu'une saisie à l'écran (exercice ouvert, caisse

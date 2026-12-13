@@ -82,12 +82,14 @@ class DocumentVenteResource extends JsonResource
                     'remis_hors_bordereau' => $paiement->remis_hors_bordereau_at !== null,
                 ]),
             ),
+            // Facture : ce qui est encaissé. Avoir : ce qui est remboursé —
+            // un remboursement peut être partiel (VenteService::ajouterPaiement).
             'montant_paye' => $this->when(
-                $this->type === DocumentVente::TYPE_FACTURE && $this->relationLoaded('paiements'),
+                in_array($this->type, [DocumentVente::TYPE_FACTURE, DocumentVente::TYPE_AVOIR], true) && $this->relationLoaded('paiements'),
                 fn () => number_format((float) $this->paiements->sum('montant'), 2, '.', ''),
             ),
             'reste_a_payer' => $this->when(
-                $this->type === DocumentVente::TYPE_FACTURE && $this->relationLoaded('paiements'),
+                in_array($this->type, [DocumentVente::TYPE_FACTURE, DocumentVente::TYPE_AVOIR], true) && $this->relationLoaded('paiements'),
                 fn () => number_format((float) $this->total_ttc - (float) $this->paiements->sum('montant'), 2, '.', ''),
             ),
             'source' => $this->whenLoaded('source', fn () => $this->source ? [

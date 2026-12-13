@@ -2,6 +2,7 @@
 
 namespace App\Modules\Achats\Http\Controllers;
 
+use App\Core\Http\PageImpression;
 use App\Http\Controllers\Controller;
 use App\Modules\Achats\Http\Requests\StoreCommandeReapproRequest;
 use App\Modules\Achats\Http\Requests\StoreDocumentAchatRequest;
@@ -15,6 +16,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
@@ -156,6 +158,33 @@ class AchatsController extends Controller
      */
     public function pdf(Request $request, DocumentAchat $document)
     {
+        $pdf = Pdf::loadView('pdf.document-achat', $this->donneesVue($document));
+
+        return $request->string('affichage')->toString() === 'inline'
+            ? $pdf->stream($document->code.'.pdf')
+            : $pdf->download($document->code.'.pdf');
+    }
+
+    /**
+     * La pièce en HTML, pour la page d'impression du navigateur : le modèle du
+     * PDF (mêmes données), mêmes droits (route du même groupe,
+     * `permission:achats`), même entreprise (liaison bornée → 404).
+     */
+    public function impression(DocumentAchat $document)
+    {
+        return PageImpression::reponse(
+            view('pdf.document-achat', $this->donneesVue($document) + ['web' => true])->render(),
+        );
+    }
+
+    /**
+     * Ce que reçoit la vue `pdf.document-achat` — partagé par le PDF et la page
+     * d'impression, pour qu'ils ne divergent jamais.
+     *
+     * @return array{document: DocumentAchat, tvaBreakdown: Collection}
+     */
+    private function donneesVue(DocumentAchat $document): array
+    {
         $document->load(['lignes.produit', 'tiers', 'tenant', 'entrepot', 'paiements', 'source']);
 
         // Ventilation de la TVA par taux (comme pour les documents de vente).
@@ -169,13 +198,6 @@ class AchatsController extends Controller
             ->sortByDesc('rate')
             ->values();
 
-        $pdf = Pdf::loadView('pdf.document-achat', [
-            'document' => $document,
-            'tvaBreakdown' => $tvaBreakdown,
-        ]);
-
-        return $request->string('affichage')->toString() === 'inline'
-            ? $pdf->stream($document->code.'.pdf')
-            : $pdf->download($document->code.'.pdf');
+        return ['document' => $document, 'tvaBreakdown' => $tvaBreakdown];
     }
 }

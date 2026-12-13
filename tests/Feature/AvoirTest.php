@@ -172,6 +172,27 @@ class AvoirTest extends TestCase
         $this->assertSame('120.00', $lignes->firstWhere('compte_code', '5161')['credit']);
     }
 
+    public function test_un_avoir_rembourse_en_partie_sert_son_reste_a_rembourser(): void
+    {
+        $token = $this->registerTenant('Tenant A', 'a@test.ma');
+        $tiers = $this->createTiers($token);
+
+        // 1 000 TTC, remboursé de 400 : il reste 600, pas 1 000.
+        $avoir = $this->withToken($token)->postJson('/api/v1/ventes/documents', [
+            'type' => 'avoir', 'tiers_id' => $tiers['id'],
+            'lignes' => [['designation' => 'Retour', 'quantite' => 1, 'prix_unitaire' => 1000, 'tva_rate' => 0]],
+        ])->json('data');
+        $this->withToken($token)->postJson("/api/v1/ventes/documents/{$avoir['id']}/valider")->assertOk();
+        $this->withToken($token)->postJson("/api/v1/ventes/documents/{$avoir['id']}/paiements", [
+            'montant' => 400, 'mode' => 'especes',
+        ])->assertOk()->assertJsonPath('data.statut', 'valide');
+
+        $this->withToken($token)->getJson("/api/v1/ventes/documents/{$avoir['id']}")
+            ->assertOk()
+            ->assertJsonPath('data.montant_paye', '400.00')
+            ->assertJsonPath('data.reste_a_payer', '600.00');
+    }
+
     public function test_etat_tva_nets_avoirs_against_invoices(): void
     {
         $token = $this->registerTenant('Tenant A', 'a@test.ma');

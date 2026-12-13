@@ -48,6 +48,7 @@ import TiersEspace, { TiersAucunChoisi } from '@/pages/tiers/TiersEspace';
 import VenteDetail from '@/pages/ventes/VenteDetail';
 import VenteForm from '@/pages/ventes/VenteForm';
 import VentesList from '@/pages/ventes/VentesList';
+import PageImpression from '@/pages/impression/PageImpression';
 
 /*
  * UNE CRÉATION EST TOUJOURS UN FORMULAIRE NEUF. React Router ne met aucune clé
@@ -135,6 +136,24 @@ function App() {
                             element={
                                 <RequireAuth>
                                     <PosPage />
+                                </RequireAuth>
+                            }
+                        />
+                        {/* Impression d'une pièce : plein écran, hors du Layout (ni
+                            menu ni barre de l'application), connexion exigée. */}
+                        <Route
+                            path="/ventes/:id/impression"
+                            element={
+                                <RequireAuth>
+                                    <PageImpression module="ventes" key="ventes" />
+                                </RequireAuth>
+                            }
+                        />
+                        <Route
+                            path="/achats/:id/impression"
+                            element={
+                                <RequireAuth>
+                                    <PageImpression module="achats" key="achats" />
                                 </RequireAuth>
                             }
                         />

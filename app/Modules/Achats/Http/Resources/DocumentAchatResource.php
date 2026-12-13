@@ -66,6 +66,10 @@ class DocumentAchatResource extends JsonResource
                     'compte_tresorerie' => $paiement->relationLoaded('compteTresorerie') && $paiement->compteTresorerie
                         ? ['id' => $paiement->compteTresorerie->id, 'libelle' => $paiement->compteTresorerie->libelle, 'type' => $paiement->compteTresorerie->type]
                         : null,
+                    // Réglé par un associé, de sa poche (4463) : aucune trésorerie n'a bougé.
+                    'compte_contrepartie' => $paiement->compte_contrepartie_id !== null && $paiement->compteContrepartie
+                        ? ['code' => $paiement->compteContrepartie->code, 'libelle' => $paiement->compteContrepartie->label]
+                        : null,
                 ]),
             ),
             'montant_paye' => $this->when(

@@ -6,6 +6,8 @@ use App\Core\Tenancy\TenantContext;
 use App\Models\User;
 use App\Modules\Achats\Models\DocumentAchat;
 use App\Modules\Achats\Models\PaiementFournisseur;
+use App\Modules\Achats\Services\AchatService;
+use App\Modules\Compta\Models\Compte;
 use App\Modules\Compta\Models\Ecriture;
 use App\Modules\Compta\Models\EcritureLigne;
 use App\Modules\Compta\Models\Exercice;
@@ -19,6 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /**
@@ -961,6 +964,258 @@ class ImportAchatsZohoTest extends TestCase
 
         $this->assertSame(1, $rapport['paiements']['repris']);
         $this->assertStringContainsString('art. 106-II', $rapport['details'][0]['raison']);
+    }
+
+    /* ------------- compte courant d'associé (« Petty Cash » → 4463) ------------- */
+
+    /** Décision de Media Desk du 2026-12-13 : ce que « Petty Cash » paie, c'est l'argent d'un associé. */
+    private function pettyCashAuCompteCourant(): void
+    {
+        app(CorrespondanceComptesZoho::class)->associer('Petty Cash', '4463', 'cash');
+    }
+
+    /** Une dépense de fournitures payée par « Petty Cash », 1 200 TTC dont 200 de TVA. */
+    private function depensePettyCash(array $valeurs = []): array
+    {
+        return $this->depense(array_merge([
+            'expense_id' => 'depense-pc', 'account_name' => 'Office Supplies', 'total' => 1200, 'sub_total' => 1000,
+            'tax_amount' => 200, 'tax_percentage' => 20, 'description' => 'Cartouches', 'payment_mode' => 'Cash',
+            'paid_through_account_id' => 'caisse-1', 'paid_through_account_name' => 'Petty Cash',
+            'line_items' => [['account_name' => 'Office Supplies', 'tax_percentage' => 20, 'tax_amount' => 200, 'item_total' => 1000]],
+        ], $valeurs));
+    }
+
+    public function test_une_depense_petty_cash_passe_au_compte_courant_d_associe_en_od_equilibree(): void
+    {
+        $this->entreprise();
+        $this->pettyCashAuCompteCourant();
+        $this->zoho([], [], [$this->depensePettyCash()]);
+
+        $rapport = $this->importer();
+
+        $this->assertSame(1, $rapport['depenses']['reprises']);
+        $this->assertSame(['depenses' => 1, 'reglements' => 0, 'montant' => 1200.0], $rapport['compte_courant_associe']);
+        $this->assertStringContainsString('compte courant 4463', $rapport['details'][0]['raison']);
+
+        // Une écriture OD, équilibrée, sans opération de trésorerie.
+        $ecriture = Ecriture::with('lignes')->sole();
+        $this->assertSame(Ecriture::JOURNAL_DIVERS, $ecriture->journal);
+        $this->assertSame('depense-pc', $ecriture->source_id);
+        $this->assertSame(round((float) $ecriture->lignes->sum('debit'), 2), round((float) $ecriture->lignes->sum('credit'), 2));
+        $this->assertSame(1000.0, $this->solde('6125', Ecriture::JOURNAL_DIVERS), 'Office Supplies → 6125.');
+        $this->assertSame(200.0, $this->solde('34552', Ecriture::JOURNAL_DIVERS), 'TVA récupérable.');
+        $this->assertSame(-1200.0, $this->solde('4463', Ecriture::JOURNAL_DIVERS), 'Dette envers l\'associé.');
+        $this->assertSame(0.0, $this->solde('5161'), 'La caisse n\'a pas bougé — et n\'a pas eu à être couverte.');
+        $this->assertSame(0, OperationTresorerie::count());
+
+        // Rejeu : reconnue par son identité Books, aucune seconde écriture.
+        $rejeu = $this->importer();
+        $this->assertSame(1, $rejeu['depenses']['deja_presentes']);
+        $this->assertSame(0, $rejeu['compte_courant_associe']['depenses']);
+        $this->assertSame(1, Ecriture::count());
+    }
+
+    public function test_une_depense_petty_cash_en_especes_au_dela_du_seuil_garde_la_tva_dans_la_charge(): void
+    {
+        $this->entreprise();
+        $this->pettyCashAuCompteCourant();
+        $this->zoho([], [], [$this->depensePettyCash([
+            'total' => 6000, 'sub_total' => 5000, 'tax_amount' => 1000,
+            'line_items' => [['account_name' => 'Office Supplies', 'tax_percentage' => 20, 'tax_amount' => 1000, 'item_total' => 5000]],
+        ])]);
+
+        $rapport = $this->importer();
+
+        $this->assertSame(1, $rapport['depenses']['reprises']);
+        $this->assertSame(6000.0, $this->solde('6125'), 'Art. 106-II : la TVA reste dans la charge.');
+        $this->assertSame(0.0, $this->solde('34552'));
+        $this->assertSame(-6000.0, $this->solde('4463'));
+    }
+
+    public function test_le_reglement_d_une_facture_par_petty_cash_solde_la_dette_au_compte_courant(): void
+    {
+        $this->entreprise();
+        $fournisseur = $this->fournisseur();
+        $this->pettyCashAuCompteCourant();
+        $this->zoho(
+            [$this->resume(['status' => 'partially_paid', 'balance' => 370])],
+            ['bill-1' => $this->detail(['status' => 'partially_paid', 'balance' => 370], null, [$this->paiement([
+                'amount' => 200, 'payment_mode' => 'Cash', 'reference_number' => '',
+                'paid_through_account_id' => 'caisse-1', 'paid_through_account_name' => 'Petty Cash',
+            ])])],
+        );
+
+        $rapport = $this->importer();
+
+        $this->assertSame(1, $rapport['paiements']['repris']);
+        $this->assertSame(['depenses' => 0, 'reglements' => 1, 'montant' => 200.0], $rapport['compte_courant_associe']);
+
+        $facture = DocumentAchat::sole();
+        $this->assertSame(370.0, $facture->resteAPayer(), 'Le reste dû baisse comme pour tout règlement.');
+
+        $paiement = PaiementFournisseur::sole();
+        $this->assertNull($paiement->compte_tresorerie_id, 'Aucune trésorerie.');
+        $this->assertSame('4463', $paiement->compteContrepartie->code);
+        $this->assertSame('bp-1', $paiement->source_id);
+
+        // D 4411 (au fournisseur) / C 4463, au journal OD.
+        $this->assertSame(200.0, $this->solde('4411', Ecriture::JOURNAL_DIVERS));
+        $this->assertSame($fournisseur->id, EcritureLigne::query()
+            ->whereHas('ecriture', fn ($q) => $q->where('journal', Ecriture::JOURNAL_DIVERS))
+            ->whereHas('compte', fn ($q) => $q->where('code', '4411'))->value('tiers_id'));
+        $this->assertSame(-200.0, $this->solde('4463', Ecriture::JOURNAL_DIVERS));
+        $this->assertSame(-370.0, $this->solde('4411'), 'La dette fournisseur restante.');
+        $this->assertSame(0.0, $this->solde('5161'));
+        $this->assertSame(0, Ecriture::where('journal', Ecriture::JOURNAL_TRESORERIE)->count());
+        $this->assertStringContainsString('réglé par compte courant d\'associé (4463)',
+            Ecriture::where('journal', Ecriture::JOURNAL_DIVERS)->sole()->libelle, 'Le grand livre le dit.');
+
+        // La fiche le dit aussi.
+        $this->withToken(User::firstWhere('email', 'admin@mediadesk.ma')->createToken('test')->plainTextToken)
+            ->getJson("/api/v1/achats/documents/{$facture->id}")
+            ->assertOk()
+            ->assertJsonPath('data.paiements.0.compte_contrepartie.code', '4463')
+            ->assertJsonPath('data.paiements.0.compte_tresorerie', null)
+            ->assertJsonPath('data.reste_a_payer', '370.00');
+
+        // Rejeu : rien de neuf.
+        $this->importer();
+        $this->assertSame(1, PaiementFournisseur::count());
+        $this->assertSame(1, Ecriture::where('journal', Ecriture::JOURNAL_DIVERS)->count());
+    }
+
+    public function test_un_reglement_en_especes_par_l_associe_au_dela_du_seuil_garde_le_mode_et_signale_la_tva(): void
+    {
+        $this->entreprise();
+        $this->fournisseur();
+        $this->pettyCashAuCompteCourant();
+        $this->zoho([$this->resume(['total' => 6000])], ['bill-1' => $this->detail(['total' => 6000], [
+            $this->ligne(['account_name' => 'Office Supplies', 'quantity' => 1, 'rate' => 5000, 'item_total' => 5000, 'tax_percentage' => 20]),
+        ], [$this->paiement(['amount' => 6000, 'payment_mode' => 'Cash', 'paid_through_account_id' => 'caisse-1', 'paid_through_account_name' => 'Petty Cash'])])]);
+
+        $rapport = $this->importer();
+
+        $this->assertSame(1, $rapport['paiements']['repris']);
+        $paiement = PaiementFournisseur::sole();
+        $this->assertSame('4463', $paiement->compteContrepartie->code);
+        $this->assertSame('especes', $paiement->mode, 'Le relevé de déduction déclare des espèces, pas « autre ».');
+        $this->assertStringContainsString('art. 106-II', $rapport['details'][0]['raison']);
+        $this->assertStringContainsString('compte courant d\'associé 4463', $rapport['details'][0]['raison']);
+    }
+
+    public function test_un_reglement_par_l_associe_garde_le_mode_de_books_hors_especes(): void
+    {
+        $this->entreprise();
+        $this->fournisseur();
+        $this->pettyCashAuCompteCourant();
+        $this->zoho([$this->resume(['total' => 6000])], ['bill-1' => $this->detail(['total' => 6000], [
+            $this->ligne(['account_name' => 'Office Supplies', 'quantity' => 1, 'rate' => 5000, 'item_total' => 5000, 'tax_percentage' => 20]),
+        ], [$this->paiement(['amount' => 6000, 'payment_mode' => 'Check', 'paid_through_account_id' => 'caisse-1', 'paid_through_account_name' => 'Petty Cash'])])]);
+
+        $rapport = $this->importer();
+
+        $this->assertSame('cheque', PaiementFournisseur::sole()->mode);
+        $this->assertStringNotContainsString('art. 106-II', $rapport['details'][0]['raison']);
+    }
+
+    public function test_sans_mode_le_type_cash_du_compte_books_vaut_especes_pour_l_associe(): void
+    {
+        $this->entreprise();
+        $this->fournisseur();
+        $this->pettyCashAuCompteCourant();
+        // Règlement de facture ET dépense, sans payment_mode : le compte
+        // « Petty Cash » est de type « cash » chez Books.
+        $this->zoho([$this->resume(['total' => 6000])], ['bill-1' => $this->detail(['total' => 6000], [
+            $this->ligne(['account_name' => 'Office Supplies', 'quantity' => 1, 'rate' => 5000, 'item_total' => 5000, 'tax_percentage' => 20]),
+        ], [$this->paiement(['amount' => 6000, 'payment_mode' => '', 'paid_through_account_id' => 'caisse-1', 'paid_through_account_name' => 'Petty Cash'])])],
+            [$this->depensePettyCash([
+                'payment_mode' => '', 'total' => 6000, 'sub_total' => 5000, 'tax_amount' => 1000,
+                'line_items' => [['account_name' => 'Office Supplies', 'tax_percentage' => 20, 'tax_amount' => 1000, 'item_total' => 5000]],
+            ])]);
+
+        $rapport = $this->importer();
+
+        $this->assertSame('especes', PaiementFournisseur::sole()->mode);
+        $this->assertSame(1, $rapport['depenses']['reprises']);
+        $raisons = implode(' | ', array_column($rapport['details'], 'raison'));
+        $this->assertSame(2, substr_count($raisons, 'art. 106-II'), $raisons);
+        // La dépense : TVA laissée dans la charge (1 000 de la facture en 34552, rien de la dépense).
+        $this->assertSame(1000.0, $this->solde('34552'), 'Seule la TVA de la facture (à régulariser) est en 34552.');
+    }
+
+    public function test_seul_un_compte_courant_d_associe_ou_une_tresorerie_repond_a_un_compte_de_paiement(): void
+    {
+        $this->entreprise();
+        $commande = fn (string $consigne) => $this->artisan('zoho:comptes', [
+            'email' => 'admin@mediadesk.ma', '--hors-ligne' => true, '--associer' => [$consigne],
+        ]);
+
+        $commande('Petty Cash=4411')->expectsOutputToContain('seule une trésorerie (classe 5) ou un compte courant')->assertFailed();
+        $commande('Petty Cash=6131')->expectsOutputToContain('compte de paiement')->assertFailed();
+        $commande('Lodging=4411')->expectsOutputToContain('Le compte de tiers 4411')->assertFailed();
+        $commande('Lodging=4463')->expectsOutputToContain('n\'est pas un compte de paiement')->assertFailed();
+        $this->assertSame(['code' => '5161', 'origine' => 'proposition'],
+            app(CorrespondanceComptesZoho::class)->resoudre('Petty Cash', 'tresorerie'), 'Rien n\'a été enregistré.');
+
+        $commande('Petty Cash=4463')->expectsOutputToContain('« Petty Cash » → 4463 : ce qu\'il paie est passé au compte courant')->assertSuccessful();
+        $this->assertSame(['code' => '4463', 'origine' => 'entreprise'],
+            app(CorrespondanceComptesZoho::class)->resoudre('petty cash', 'tresorerie'));
+
+        // Un refus d'AchatService, même appelé directement : aucun autre compte ne règle sans trésorerie.
+        $this->fournisseur();
+        $this->zoho([$this->resume(['status' => 'open', 'balance' => 570])], ['bill-1' => $this->detail(['status' => 'open', 'balance' => 570], null, [])]);
+        $this->importer();
+        $this->expectException(ValidationException::class);
+        app(AchatService::class)->ajouterPaiement(DocumentAchat::sole(), [
+            'montant' => 100, 'mode' => 'autre',
+            'compte_contrepartie_id' => Compte::where('code', '4411')->value('id'),
+        ]);
+    }
+
+    public function test_la_simulation_compte_le_compte_courant_sans_rien_ecrire(): void
+    {
+        $this->entreprise();
+        $this->fournisseur();
+        $this->pettyCashAuCompteCourant();
+        $this->zoho([$this->resume()], ['bill-1' => $this->detail([], null, [$this->paiement([
+            'paid_through_account_id' => 'caisse-1', 'paid_through_account_name' => 'Petty Cash',
+        ])])], [$this->depensePettyCash()]);
+
+        $rapport = $this->importer(['simulation' => true]);
+
+        $this->assertSame(['depenses' => 1, 'reglements' => 1, 'montant' => 1770.0], $rapport['compte_courant_associe']);
+        $this->assertSame(0, Ecriture::count());
+        $this->assertSame(0, PaiementFournisseur::count());
+
+        $this->artisan('zoho:import-achats', ['email' => 'admin@mediadesk.ma', '--simulation' => true])
+            ->expectsOutputToContain('1 dépense(s) et 1 règlement(s) de facture pour 1 770,00 MAD')
+            ->assertSuccessful();
+        $this->assertSame(0, Ecriture::count());
+    }
+
+    public function test_le_compte_courant_d_associe_reste_cloisonne_par_entreprise(): void
+    {
+        $this->entreprise('a@alpha.ma', 'Alpha');
+        $this->pettyCashAuCompteCourant();
+        $this->zoho([], [], [$this->depensePettyCash()]);
+        $this->assertSame(1, $this->importer()['compte_courant_associe']['depenses']);
+        $tenantA = app(TenantContext::class)->id();
+
+        // Beta : même dépense Books, mais AUCUNE décision — la décision d'Alpha ne
+        // s'applique pas (Petty Cash reste la caisse, vide : refusée), et
+        // l'écriture d'Alpha ne la fait pas passer pour « déjà présente ».
+        $this->entreprise('b@beta.ma', 'Beta');
+        $this->assertSame(0, Ecriture::count(), 'Les écritures d\'Alpha sont invisibles chez Beta.');
+        $rapport = $this->importer();
+        $this->assertSame(0, $rapport['compte_courant_associe']['depenses']);
+        $this->assertSame(0, $rapport['depenses']['deja_presentes']);
+        $this->assertSame(0, Ecriture::count());
+
+        $this->pettyCashAuCompteCourant();
+        $this->assertSame(1, $this->importer()['depenses']['reprises'], 'Même expense_id chez Beta : reprise, pas « déjà présente ».');
+        $this->assertSame(-1200.0, $this->solde('4463'));
+        $this->assertSame(2, Ecriture::withoutGlobalScopes()->where('source_id', 'depense-pc')->count());
+        $this->assertSame(1, Ecriture::withoutGlobalScopes()->where('tenant_id', $tenantA)->where('source_id', 'depense-pc')->count());
     }
 
     public function test_une_date_depuis_invalide_est_refusee_proprement(): void

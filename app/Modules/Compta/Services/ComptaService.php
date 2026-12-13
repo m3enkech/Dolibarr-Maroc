@@ -410,6 +410,27 @@ class ComptaService
         PaiementFournisseur $paiement,
         DocumentAchat $document,
     ): Ecriture {
+        // Réglée par un associé, de sa poche : aucune trésorerie ne bouge. La
+        // dette fournisseur devient une dette envers l'associé (journal OD) :
+        //   Débit  4411 Fournisseurs
+        //   Crédit 4463 Comptes courants des associés créditeurs
+        if ($paiement->compte_contrepartie_id !== null) {
+            $associe = Compte::findOrFail($paiement->compte_contrepartie_id);
+
+            return $this->creerEcriture(
+                journal: Ecriture::JOURNAL_DIVERS,
+                date: $paiement->date_paiement->format('Y-m-d'),
+                libelle: "Règlement fournisseur {$document->code} — réglé par compte courant d'associé ({$associe->code})"
+                    .($paiement->reference ? " — {$paiement->reference}" : ''),
+                lignes: [
+                    ['compte' => $this->compteParDefaut('fournisseurs'), 'debit' => (float) $paiement->montant, 'credit' => 0, 'tiers_id' => $document->tiers_id],
+                    ['compte' => $associe, 'debit' => 0, 'credit' => (float) $paiement->montant],
+                ],
+                reference: $document->code,
+                isAuto: true,
+            );
+        }
+
         $cle = self::cleDuMode($paiement->mode, CompteDeReglement::DECAISSEMENT);
 
         return $this->creerEcriture(

@@ -30,5 +30,7 @@ Route::prefix('ventes')->group(function () {
     Route::post('documents/{document}/livrer', [VentesController::class, 'livrer']);
     Route::post('documents/{document}/paiements', [VentesController::class, 'ajouterPaiement']);
     Route::get('documents/{document}/pdf', [VentesController::class, 'pdf']);
+    // Le même document en HTML, pour la page d'impression du navigateur.
+    Route::get('documents/{document}/impression', [VentesController::class, 'impression']);
     Route::get('documents/{document}/efacture', [VentesController::class, 'efacture']);
 });

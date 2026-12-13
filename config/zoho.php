@@ -124,6 +124,14 @@ return [
     | Sans entrée ici, un compte que Books déclare de type « bank » va sur la
     | banque par défaut (mapping `banque`, 5141) — une banque est une banque.
     | Tout autre type sans entrée est refusé.
+    |
+    | Un compte de paiement peut aussi répondre au COMPTE COURANT D'UN ASSOCIÉ
+    | (4463 ou un sous-compte) : ce qu'il « paie » est l'argent d'un associé,
+    | pas celui d'une caisse. Dépense → OD D charge + TVA / C 4463 ; règlement
+    | de facture → D 4411 / C 4463 ; aucune trésorerie ne bouge. C'est une
+    | décision d'entreprise, pas une proposition : zoho:comptes
+    | --associer="Petty Cash=4463" (Media Desk, décision du 2026-12-13). Aucun
+    | autre compte de classe 4 n'est admis.
     */
     'tresorerie' => [
         'Petty Cash' => '5161',                  // Caisse

@@ -112,6 +112,13 @@ class ImporterAchatsZohoCommand extends CommandeImportZoho
         $this->line(sprintf('Règlements fournisseurs repris : %d pour %s%s.', $p['repris'], $mad($p['montant']),
             $p['refuses'] > 0 ? sprintf(' — %d refusés (voir la colonne « raison »)', $p['refuses']) : ''));
 
+        $cca = $rapport['compte_courant_associe'];
+
+        if ($cca['depenses'] + $cca['reglements'] > 0) {
+            $this->line(sprintf('Payé par un associé, passé au compte courant d\'associé (4463, journal OD, aucune trésorerie) : '
+                .'%d dépense(s) et %d règlement(s) de facture pour %s.', $cca['depenses'], $cca['reglements'], $mad($cca['montant'])));
+        }
+
         if ($rapport['avoirs_signales'] > 0) {
             $this->warn(sprintf('%d avoirs fournisseurs signalés, NON repris : le module Achats n\'a pas d\'avoir '
                 .'fournisseur. Passez-les en OD ou attendez ce type de pièce.', $rapport['avoirs_signales']));

@@ -591,6 +591,9 @@ export default function VenteDetail() {
         });
     }
     suite.push(
+        // Page d'impression du navigateur (hors de la coquille) : un lien, pour
+        // que « ouvrir dans un onglet » et le clic du milieu restent possibles.
+        { genre: 'lien', cle: 'imprimer', libelle: '🖨 Imprimer', vers: `/ventes/${doc.id}/impression` },
         { genre: 'action', cle: 'apercu', libelle: 'Aperçu PDF', onChoisir: () => setOnglet('apercu') },
         {
             genre: 'action',

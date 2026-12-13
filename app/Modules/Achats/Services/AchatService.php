@@ -11,6 +11,7 @@ use App\Modules\Achats\Models\DocumentAchat;
 use App\Modules\Achats\Models\DocumentAchatLigne;
 use App\Modules\Achats\Models\PaiementFournisseur;
 use App\Modules\Catalogue\Models\Produit;
+use App\Modules\Compta\Models\Compte;
 use App\Modules\Tresorerie\Services\CompteDeReglement;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -234,16 +235,22 @@ class AchatService
             ]);
         }
 
+        // Réglée par un ASSOCIÉ, de sa poche : aucune trésorerie ne bouge, son
+        // compte courant (4463) est crédité. Réservé aux appels internes (la
+        // reprise Zoho) : la requête HTTP ne valide pas ce champ, il n'arrive
+        // donc jamais d'un formulaire.
+        $compteContrepartie = $this->compteContrepartie($data['compte_contrepartie_id'] ?? null);
+
         // Banque ou caisse d'où part l'argent, validée sous le droit des achats.
         // Sans choix, le compte par défaut du mode : un chèque émis part sur la
         // banque par défaut, plus sur 5111 (ComptaService::cleDuMode).
-        $compteTresorerie = $this->compteDeReglement->resoudre(
+        $compteTresorerie = $compteContrepartie !== null ? null : $this->compteDeReglement->resoudre(
             $data['compte_tresorerie_id'] ?? null,
             $data['mode'],
             CompteDeReglement::DECAISSEMENT,
         );
 
-        return DB::transaction(function () use ($document, $data, $compteTresorerie) {
+        return DB::transaction(function () use ($document, $data, $compteTresorerie, $compteContrepartie) {
             $reste = $document->resteAPayer();
 
             if ((float) $data['montant'] > $reste + 0.001) {
@@ -257,6 +264,7 @@ class AchatService
                 'montant' => $data['montant'],
                 'mode' => $data['mode'],
                 'compte_tresorerie_id' => $compteTresorerie?->id,
+                'compte_contrepartie_id' => $compteContrepartie?->id,
                 'reference' => $data['reference'] ?? null,
                 'note' => $data['note'] ?? null,
             ]);
@@ -269,6 +277,29 @@ class AchatService
 
             return $paiement;
         });
+    }
+
+    /**
+     * Le compte courant d'associé qui règle à la place d'une trésorerie, validé :
+     * de l'entreprise courante (scopé), actif, et 4463 ou un sous-compte —
+     * rien d'autre ne paie un fournisseur sans que l'argent sorte d'une banque
+     * ou d'une caisse.
+     */
+    private function compteContrepartie(mixed $id): ?Compte
+    {
+        if ($id === null || $id === '') {
+            return null;
+        }
+
+        $compte = filter_var($id, FILTER_VALIDATE_INT) !== false ? Compte::whereKey((int) $id)->first() : null;
+
+        if ($compte === null || ! $compte->is_active || ! Compte::estCompteCourantAssocie($compte->code)) {
+            throw ValidationException::withMessages([
+                'compte_contrepartie_id' => 'Seul un compte courant d\'associé actif (4463) peut régler une facture à la place d\'une trésorerie.',
+            ]);
+        }
+
+        return $compte;
     }
 
     /**

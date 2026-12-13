@@ -65,6 +65,13 @@ use Throwable;
  *    fournisseur non imputé (avance) : signalé. Facture reprise puis
  *    supprimée ou annulée chez Books : signalée.
  *
+ * 6. CE QU'UN ASSOCIÉ A PAYÉ DE SA POCHE N'EST PAS UNE SORTIE DE CAISSE. Un
+ *    compte de paiement de Books que l'entreprise a associé au compte courant
+ *    d'un associé (zoho:comptes --associer="Petty Cash=4463") ne touche aucune
+ *    trésorerie : la dépense est une écriture OD (D charge + TVA / C 4463),
+ *    le règlement d'une facture un règlement sans trésorerie (D 4411 / C
+ *    4463). Rejouables comme le reste ; comptés à part au rapport.
+ *
  * Le reste comme pour les ventes : le total de Books fait foi (écart toléré =
  * ce que l'arrondi EFFECTIVEMENT fait peut produire ; au delà, pièce refusée) ;
  * exercice clos → pièce refusée, l'import continue ; simulation = le vrai
@@ -124,6 +131,9 @@ class ImportAchatsZoho
             'paiements' => ['repris' => 0, 'refuses' => 0, 'montant' => 0.0],
             'depenses' => ['reprises' => 0, 'deja_presentes' => 0, 'ignorees' => 0, 'refusees' => 0,
                 'ht' => 0.0, 'tva' => 0.0, 'ttc' => 0.0],
+            // Payé par un associé de sa poche (compte de paiement associé à 4463) :
+            // dépenses passées en OD et règlements de factures, et leur montant.
+            'compte_courant_associe' => ['depenses' => 0, 'reglements' => 0, 'montant' => 0.0],
             'avoirs_signales' => 0,
             'avoirs_imputes' => ['factures' => 0, 'montant' => 0.0],
             'avances_signalees' => ['nombre' => 0, 'montant' => 0.0],
@@ -703,9 +713,10 @@ class ImportAchatsZoho
             }
 
             $tresorerie = null;
+            $associe = null;
 
             try {
-                DB::transaction(function () use ($document, $paiement, $sourceId, $montant, $date, &$tresorerie) {
+                DB::transaction(function () use ($document, $paiement, $sourceId, $montant, $date, &$tresorerie, &$associe) {
                     $document = $document->fresh();
                     $reste = $document->resteAPayer();
 
@@ -713,19 +724,37 @@ class ImportAchatsZoho
                         throw new RuntimeException(sprintf('au-delà du reste dû (%.2f)', $reste));
                     }
 
-                    $tresorerie = $this->tresorerie(
-                        (string) ($paiement['paid_through_account_name'] ?? ''),
-                        (string) ($paiement['paid_through_account_id'] ?? ''),
-                    );
+                    $nomCompte = (string) ($paiement['paid_through_account_name'] ?? '');
+                    $moyen = $this->moyenDePaiement($nomCompte, (string) ($paiement['paid_through_account_id'] ?? ''));
                     $reference = trim((string) ($paiement['reference_number'] ?? ''));
 
-                    $cree = $this->achats->ajouterPaiement($document, [
+                    if ($moyen instanceof Compte) {
+                        // Payée par un associé, de sa poche : D 4411 / C 4463 au
+                        // journal OD, aucune banque ni caisse ne bouge.
+                        // Le MODE reste celui de Books (espèces, chèque…) : il
+                        // compte pour l'art. 106-II et le relevé de déduction.
+                        $associe = $moyen;
+                        $donnees = [
+                            'mode' => $this->associeEnEspeces($paiement, $nomCompte)
+                                ? 'especes'
+                                : $this->modeDeZoho((string) ($paiement['payment_mode'] ?? '')),
+                            'compte_contrepartie_id' => $associe->id,
+                            'note' => sprintf('Reprise Zoho Books — réglé par compte courant d\'associé (%s) via « %s »',
+                                $associe->code, trim($nomCompte)),
+                        ];
+                    } else {
+                        $tresorerie = $moyen;
+                        $donnees = [
+                            'mode' => $this->mode((string) ($paiement['payment_mode'] ?? ''), $tresorerie),
+                            'compte_tresorerie_id' => $tresorerie->id,
+                            'note' => 'Reprise Zoho Books'.($reference !== '' ? '' : ' — '.($paiement['payment_mode'] ?? '')),
+                        ];
+                    }
+
+                    $cree = $this->achats->ajouterPaiement($document, $donnees + [
                         'date_paiement' => $date ?: $document->date_document->format('Y-m-d'),
                         'montant' => $montant,
-                        'mode' => $this->mode((string) ($paiement['payment_mode'] ?? ''), $tresorerie),
-                        'compte_tresorerie_id' => $tresorerie->id,
                         'reference' => Str::limit($reference !== '' ? $reference : 'Reprise Zoho Books', 100, ''),
-                        'note' => 'Reprise Zoho Books'.($reference !== '' ? '' : ' — '.($paiement['payment_mode'] ?? '')),
                     ]);
 
                     $cree->forceFill(['source_systeme' => ImportTiersZoho::SOURCE, 'source_id' => $sourceId])->save();
@@ -740,10 +769,19 @@ class ImportAchatsZoho
             $compteurs['repris']++;
             $compteurs['montant'] = round($compteurs['montant'] + $montant, 2);
 
+            if ($associe !== null) {
+                $compteurs['associe'] = ($compteurs['associe'] ?? 0) + 1;
+                $compteurs['montant_associe'] = round(($compteurs['montant_associe'] ?? 0) + $montant, 2);
+                $raison[] = sprintf('règlement du %s (%.2f) passé au compte courant d\'associé %s', $date, $montant, $associe->code);
+            }
+
             // Art. 106-II du CGI : réglée en espèces au-delà du seuil, la TVA
             // de la facture n'est pas déductible. L'écriture d'achat est déjà
             // passée (et juste à sa date) : la régularisation est à faire.
-            if ($tresorerie?->type === CompteTresorerie::TYPE_CAISSE && $montant >= self::SEUIL_ESPECES
+            $enEspeces = $tresorerie?->type === CompteTresorerie::TYPE_CAISSE
+                || ($associe !== null && $this->associeEnEspeces($paiement, (string) ($paiement['paid_through_account_name'] ?? '')));
+
+            if ($enEspeces && $montant >= self::SEUIL_ESPECES
                 && (float) $document->total_tva > 0.005) {
                 $raison[] = sprintf(
                     'règlement en espèces de %.2f (seuil de %d MAD, art. 106-II du CGI) : la TVA de %.2f n\'est pas déductible, à régulariser',
@@ -813,6 +851,12 @@ class ImportAchatsZoho
             return 'especes';
         }
 
+        return $this->modeDeZoho($modeZoho);
+    }
+
+    /** Le mode de Books seul, sans trésorerie pour le trancher. */
+    private function modeDeZoho(string $modeZoho): string
+    {
         $mode = Str::lower(Str::ascii($modeZoho));
 
         return match (true) {
@@ -1055,12 +1099,13 @@ class ImportAchatsZoho
         }
 
         try {
-            ['montants' => $montants, 'raison' => $raison] = $this->ecrireDepense($depense, $index, $simulation);
+            ['montants' => $montants, 'raison' => $raison, 'associe' => $associe] = $this->ecrireDepense($depense, $index, $simulation);
         } catch (Throwable $e) {
             return $issue('refusees', 'refuse', Str::limit($this->messageLisible($e), 250));
         }
 
-        return $issue('reprises', 'importe', $raison === [] ? 'reprise' : implode(' ; ', $raison), ['montants' => $montants]);
+        return $issue('reprises', 'importe', $raison === [] ? 'reprise' : implode(' ; ', $raison), ['montants' => $montants]
+            + ($associe ? ['compte_courant_associe' => ['depenses' => 1, 'reglements' => 0, 'montant' => $montants['ttc']]] : []));
     }
 
     /**
@@ -1070,7 +1115,11 @@ class ImportAchatsZoho
      * (taxe déclarée telle, ou dépense réglée en espèces au-delà du seuil de
      * l'art. 106-II) est passée à taux 0 : elle reste dans la charge.
      *
-     * @return array{montants: array{ht: float, tva: float, ttc: float}, raison: list<string>}
+     * Payée par un compte de Books que l'entreprise a associé au compte
+     * courant d'un associé (4463) : écriture OD, sans opération de trésorerie
+     * (ecrireDepenseParAssocie).
+     *
+     * @return array{montants: array{ht: float, tva: float, ttc: float}, raison: list<string>, associe: bool}
      */
     private function ecrireDepense(array $depense, array &$index, bool $simulation): array
     {
@@ -1142,11 +1191,34 @@ class ImportAchatsZoho
         $libelle = trim((string) ($depense['description'] ?? ''));
         $libelle = $libelle !== '' ? $libelle : trim((string) ($lignes[0]['account_name'] ?? 'Dépense')).' (Zoho Books)';
 
-        $ecriture = function () use ($depense, $date, $ttc, $tva, &$tauxRetenu, $compte, $tiers, $libelle, $zohoId, &$raison): void {
-            $tresorerie = $this->tresorerie(
+        $associe = null;
+
+        $ecriture = function () use ($depense, $date, $ttc, $tva, &$tauxRetenu, $compte, $tiers, $libelle, $zohoId, &$raison, &$associe): void {
+            $moyen = $this->moyenDePaiement(
                 (string) ($depense['paid_through_account_name'] ?? ''),
                 (string) ($depense['paid_through_account_id'] ?? ''),
             );
+
+            if ($moyen instanceof Compte) {
+                $associe = $moyen;
+
+                // Même règle qu'à la caisse : réglée en espèces au-delà du seuil,
+                // la TVA n'est pas déductible — que l'argent vienne de la caisse
+                // de l'entreprise ou de la poche de l'associé.
+                if ($tauxRetenu > 0 && $this->associeEnEspeces($depense, (string) ($depense['paid_through_account_name'] ?? '')) && $ttc >= self::SEUIL_ESPECES) {
+                    $tauxRetenu = 0.0;
+                    $raison[] = sprintf('réglée en espèces pour %.2f (seuil de %d MAD, art. 106-II du CGI) : TVA de %.2f non déductible, laissée dans la charge',
+                        $ttc, (int) self::SEUIL_ESPECES, $tva);
+                }
+
+                $this->ecrireDepenseParAssocie($date, $ttc, $tauxRetenu, $compte, $associe, $tiers, $libelle, $zohoId,
+                    trim((string) ($depense['paid_through_account_name'] ?? '')));
+                $raison[] = sprintf('payée par l\'associé : passée au compte courant %s (OD), aucune trésorerie', $associe->code);
+
+                return;
+            }
+
+            $tresorerie = $moyen;
 
             if ($tauxRetenu > 0 && $tresorerie->type === CompteTresorerie::TYPE_CAISSE && $ttc >= self::SEUIL_ESPECES) {
                 $tauxRetenu = 0.0;
@@ -1176,7 +1248,71 @@ class ImportAchatsZoho
 
         $montants = $tauxRetenu > 0 ? ['ht' => $ht, 'tva' => $tva, 'ttc' => $ttc] : ['ht' => $ttc, 'tva' => 0.0, 'ttc' => $ttc];
 
-        return ['montants' => $montants, 'raison' => $raison];
+        return ['montants' => $montants, 'raison' => $raison, 'associe' => $associe !== null];
+    }
+
+    /**
+     * Une dépense payée par un ASSOCIÉ, de sa poche : ce n'est pas une
+     * opération de trésorerie (aucune caisse n'est créditée, le contrôle
+     * « caisse jamais créditrice » n'a pas d'objet), c'est une écriture OD :
+     *   D 6xxx / 2xxx  HT (TTC si la TVA n'est pas déductible)
+     *   D 34552        TVA déductible des charges (34551 pour 22, 23)
+     *   C 4463         TTC, au compte courant de l'associé
+     * L'écriture porte l'identité Books (expense_id) : le rejeu la reconnaît.
+     */
+    private function ecrireDepenseParAssocie(string $date, float $ttc, float $taux, Compte $charge, Compte $associe,
+        ?Tiers $tiers, string $libelle, string $zohoId, string $compteZoho): void
+    {
+        [$ht, $tva] = OperationsDiversesService::ventiler($ttc, $taux);
+        $libelle = Str::limit($libelle, 200, '');
+        $lignes = [['compte' => $charge, 'tiers_id' => $tiers?->id, 'libelle' => $libelle, 'debit' => $ht, 'credit' => 0]];
+
+        if ($tva > 0) {
+            $compteTva = match (true) {
+                $charge->classe === 6 => $this->compta->compteParDefaut('tva_recuperable'),
+                preg_match('/^2[23]/', $charge->code) === 1 => $this->compta->compteParCode('34551'),
+                default => throw new RuntimeException("dépense taxée sur {$charge->code}, hors champ de la TVA récupérable"),
+            };
+            $lignes[] = ['compte' => $compteTva, 'libelle' => "TVA — {$libelle}", 'debit' => $tva, 'credit' => 0];
+        }
+
+        $lignes[] = ['compte' => $associe, 'libelle' => $libelle, 'debit' => 0, 'credit' => $ttc];
+
+        $ecriture = $this->compta->ecrire(
+            Ecriture::JOURNAL_DIVERS,
+            $date,
+            Str::limit(sprintf('Dépense payée par compte courant d\'associé (%s, « %s ») — %s%s',
+                $associe->code, $compteZoho, $libelle, $tiers !== null ? " — {$tiers->name}" : ''), 255, ''),
+            $lignes,
+        );
+
+        $ecriture->forceFill(['source_systeme' => ImportTiersZoho::SOURCE, 'source_id' => $zohoId])->save();
+    }
+
+    /**
+     * Payé par l'associé, en espèces ? Le mode de Books le dit (« Cash ») ;
+     * sans mode, le type Books du compte de paiement (« cash ») le dit —
+     * comme la caisse 5161 le disait avant que ce compte passe en 4463.
+     */
+    private function associeEnEspeces(array $piece, string $nomCompte): bool
+    {
+        $mode = trim((string) ($piece['payment_mode'] ?? ''));
+
+        if ($mode !== '') {
+            return $this->enEspeces($mode);
+        }
+
+        $id = (string) ($piece['paid_through_account_id'] ?? '');
+        $type = $this->typesTresorerie[$id] ?? $this->typesTresorerie[CorrespondanceComptesZoho::cle($nomCompte)] ?? '';
+
+        return Str::lower($type) === 'cash';
+    }
+
+    private function enEspeces(string $modeZoho): bool
+    {
+        $mode = Str::lower(Str::ascii($modeZoho));
+
+        return str_contains($mode, 'cash') || str_contains($mode, 'espece');
     }
 
     /* ------------------------------------------------------------------ */
@@ -1200,10 +1336,16 @@ class ImportAchatsZoho
                 ->pluck('source_id')
                 ->flip(),
 
+            // Une dépense reprise est une opération de trésorerie, ou — payée par
+            // un associé — une simple écriture OD qui porte l'identité Books.
             'depenses' => OperationTresorerie::query()
                 ->where('source_systeme', ImportTiersZoho::SOURCE)
                 ->whereNotNull('source_id')
                 ->pluck('source_id')
+                ->merge(Ecriture::query()
+                    ->where('source_systeme', ImportTiersZoho::SOURCE)
+                    ->whereNotNull('source_id')
+                    ->pluck('source_id'))
                 ->flip(),
 
             'tiers_source' => $tiers
@@ -1292,11 +1434,15 @@ class ImportAchatsZoho
         return $nom !== '' ? $nom : ($this->nomsTaxes[(string) ($piece['tax_id'] ?? '')] ?? '');
     }
 
-    /** La trésorerie d'un compte de paiement de Books ; le refus dit aussi pourquoi le type manque. */
-    private function tresorerie(string $nom, string $id): CompteTresorerie
+    /**
+     * Ce qui a payé, pour un compte de paiement de Books : sa banque ou sa
+     * caisse, ou le compte courant d'associé (4463) que l'entreprise lui a
+     * associé. Le refus dit aussi pourquoi le type manque.
+     */
+    private function moyenDePaiement(string $nom, string $id): CompteTresorerie|Compte
     {
         try {
-            return $this->correspondance->tresorerie(
+            return $this->correspondance->moyenDePaiement(
                 $nom,
                 $this->typesTresorerie[$id] ?? $this->typesTresorerie[CorrespondanceComptesZoho::cle($nom)] ?? null,
             );
@@ -1392,6 +1538,23 @@ class ImportAchatsZoho
             $rapport['paiements']['repris'] += $resultat['paiements']['repris'];
             $rapport['paiements']['refuses'] += $resultat['paiements']['refuses'];
             $rapport['paiements']['montant'] = round($rapport['paiements']['montant'] + $resultat['paiements']['montant'], 2);
+
+            if (($resultat['paiements']['associe'] ?? 0) > 0) {
+                $resultat['compte_courant_associe'] = [
+                    'depenses' => 0,
+                    'reglements' => $resultat['paiements']['associe'],
+                    'montant' => $resultat['paiements']['montant_associe'] ?? 0.0,
+                ];
+            }
+        }
+
+        // Payé par un associé, de sa poche : ce que le compte courant (4463) a reçu.
+        if (isset($resultat['compte_courant_associe'])) {
+            $cca = &$rapport['compte_courant_associe'];
+            $cca['depenses'] += $resultat['compte_courant_associe']['depenses'];
+            $cca['reglements'] += $resultat['compte_courant_associe']['reglements'];
+            $cca['montant'] = round($cca['montant'] + $resultat['compte_courant_associe']['montant'], 2);
+            unset($cca);
         }
 
         if (($resultat['avoir_impute'] ?? 0) > 0.005) {

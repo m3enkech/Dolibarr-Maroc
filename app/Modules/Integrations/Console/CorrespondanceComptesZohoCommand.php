@@ -4,6 +4,7 @@ namespace App\Modules\Integrations\Console;
 
 use App\Core\Tenancy\TenantContext;
 use App\Models\User;
+use App\Modules\Compta\Models\Compte;
 use App\Modules\Integrations\Zoho\CorrespondanceComptesZoho;
 use App\Modules\Integrations\Zoho\ZohoBooksClient;
 use Illuminate\Console\Command;
@@ -18,6 +19,11 @@ use Throwable;
  *   php artisan zoho:comptes client@exemple.ma --associer="Uncategorized="      (aucune : refuser ces pièces)
  *   php artisan zoho:comptes client@exemple.ma --retirer="Lodging"              (revenir à la proposition)
  *   php artisan zoho:comptes client@exemple.ma --tva="TVA GASOIL=non-deductible" (TVA laissée dans la charge)
+ *   php artisan zoho:comptes client@exemple.ma --associer="Petty Cash=4463"     (payé par un associé, de sa poche)
+ *
+ * Un compte de PAIEMENT de Books ne répond qu'à une trésorerie (classe 5) ou
+ * au compte courant d'un associé (4463 et sous-comptes) ; aucun autre compte
+ * de classe 4 n'est accepté.
  *
  * Le tableau part du plan des comptes de Books quand il est joignable, sinon
  * de la proposition versionnée (config/zoho.php) et des décisions déjà prises.
@@ -55,6 +61,16 @@ class CorrespondanceComptesZohoCommand extends Command
 
         $erreurs = 0;
 
+        // Lu AVANT les décisions : le type d'un compte de Books (bank, cash…)
+        // dit s'il est un compte de paiement, et donc ce qui peut lui répondre
+        // (une trésorerie ou le compte courant d'un associé, 4463).
+        $comptesZoho = $this->comptesZoho($zoho);
+        $types = [];
+
+        foreach ($comptesZoho as $compte) {
+            $types[CorrespondanceComptesZoho::cle($compte['account_name'])] = $compte['account_type'];
+        }
+
         foreach ((array) $this->option('associer') as $consigne) {
             if (! str_contains((string) $consigne, '=')) {
                 $this->error("« {$consigne} » : attendu « Nom du compte=CODE ».");
@@ -66,8 +82,14 @@ class CorrespondanceComptesZohoCommand extends Command
             [$nom, $code] = array_map('trim', explode('=', (string) $consigne, 2));
 
             try {
-                $correspondance->associer($nom, $code === '' ? null : $code);
-                $this->info($code === '' ? "« {$nom} » : aucune correspondance (pièces refusées)." : "« {$nom} » → {$code}.");
+                $type = $types[CorrespondanceComptesZoho::cle($nom)] ?? null;
+                $correspondance->associer($nom, $code === '' ? null : $code, $type);
+                $this->info(match (true) {
+                    $code === '' => "« {$nom} » : aucune correspondance (pièces refusées).",
+                    Compte::estCompteCourantAssocie($code) => "« {$nom} » → {$code} : ce qu'il paie est passé au compte courant "
+                        .'d\'associé (OD, aucune trésorerie ne bouge).',
+                    default => "« {$nom} » → {$code}.",
+                });
             } catch (InvalidArgumentException $e) {
                 $this->error("« {$nom} » : {$e->getMessage()}");
                 $erreurs++;
@@ -119,7 +141,7 @@ class CorrespondanceComptesZohoCommand extends Command
         $this->newLine();
         $this->table(
             ['Compte Zoho', 'Type', 'CGNC', 'Libellé CGNC', 'Origine'],
-            array_map(fn ($l) => array_values($l), $correspondance->tableau($this->comptesZoho($zoho))),
+            array_map(fn ($l) => array_values($l), $correspondance->tableau($comptesZoho)),
         );
         $this->line('Origine : « entreprise » = décision prise ici ; « proposition » = config/zoho.php ; '
             .'« aucune » = pièces refusées tant que rien n\'est décidé.');

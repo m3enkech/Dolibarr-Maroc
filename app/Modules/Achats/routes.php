@@ -20,4 +20,6 @@ Route::prefix('achats')->group(function () {
     Route::post('documents/{document}/transformer', [AchatsController::class, 'transformer']);
     Route::post('documents/{document}/paiements', [AchatsController::class, 'ajouterPaiement']);
     Route::get('documents/{document}/pdf', [AchatsController::class, 'pdf']);
+    // Le même document en HTML, pour la page d'impression du navigateur.
+    Route::get('documents/{document}/impression', [AchatsController::class, 'impression']);
 });

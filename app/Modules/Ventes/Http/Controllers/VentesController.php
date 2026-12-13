@@ -2,6 +2,7 @@
 
 namespace App\Modules\Ventes\Http\Controllers;
 
+use App\Core\Http\PageImpression;
 use App\Http\Controllers\Controller;
 use App\Modules\Ventes\Http\Requests\StoreDocumentVenteRequest;
 use App\Modules\Ventes\Http\Requests\StorePaiementRequest;
@@ -233,5 +234,15 @@ class VentesController extends Controller
         return $request->string('affichage')->toString() === 'inline'
             ? $rendu->stream($document->code.'.pdf')
             : $rendu->download($document->code.'.pdf');
+    }
+
+    /**
+     * La pièce en HTML, pour la page d'impression du navigateur : le modèle du
+     * PDF, mêmes droits (route du même groupe, `permission:ventes`), même
+     * entreprise (liaison de modèle bornée par l'entreprise courante → 404).
+     */
+    public function impression(DocumentVente $document, DocumentPdfService $pdf)
+    {
+        return PageImpression::reponse($pdf->html($document));
     }
 }

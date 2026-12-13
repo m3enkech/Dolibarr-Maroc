@@ -86,7 +86,7 @@
 <table class="lignes">
     <thead>
         <tr>
-            <th style="width: 70px;">Référence</th>
+            <th style="width: 104px;">Référence</th>
             <th style="width: 46%;">Désignation</th>
             <th class="num">Qté</th>
             <th class="num">PU HT</th>
