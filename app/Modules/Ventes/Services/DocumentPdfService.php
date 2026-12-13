@@ -6,6 +6,7 @@ use App\Core\Format\MontantEnLettres;
 use App\Modules\Ventes\Models\DocumentVente;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as PdfDocument;
+use Illuminate\Support\Collection;
 
 /**
  * Rendu PDF d'un document de vente.
@@ -18,7 +19,20 @@ class DocumentPdfService
 {
     public function rendre(DocumentVente $document): PdfDocument
     {
-        $document->load(['lignes', 'tiers', 'tenant', 'paiements', 'source']);
+        return Pdf::loadView('pdf.document-vente', $this->donneesVue($document));
+    }
+
+    /**
+     * Ce que reçoit la vue `pdf.document-vente` — public pour que les tests
+     * lisent le HTML exact que DomPDF met en page (le PDF compressé ne se lit pas).
+     *
+     * @return array{document: DocumentVente, tvaBreakdown: Collection, montantEnLettres: string}
+     */
+    public function donneesVue(DocumentVente $document): array
+    {
+        // `lignes.produit` pour la référence de l'article, `source.source.source`
+        // pour les pièces liées (devis → commande → BL → facture → avoir).
+        $document->load(['lignes.produit', 'lignes.conditionnement', 'tiers', 'tenant', 'paiements', 'entrepot', 'source.source.source']);
 
         // Ventilation de la TVA par taux (exigence des factures marocaines).
         $tvaBreakdown = $document->lignes
@@ -31,13 +45,13 @@ class DocumentPdfService
             ->sortByDesc('rate')
             ->values();
 
-        return Pdf::loadView('pdf.document-vente', [
+        return [
             'document' => $document,
             'tvaBreakdown' => $tvaBreakdown,
             // Article 145 du CGI : la facture porte le montant en toutes
             // lettres, et c'est cette mention qui fait foi en cas de litige sur
             // un chiffre mal imprimé.
             'montantEnLettres' => MontantEnLettres::pour($document->total_ttc),
-        ]);
+        ];
     }
 }

@@ -152,7 +152,7 @@ class AchatsController extends Controller
     /** Bon de commande / réception / facture fournisseur au format PDF. */
     public function pdf(DocumentAchat $document)
     {
-        $document->load(['lignes', 'tiers', 'tenant', 'entrepot', 'paiements']);
+        $document->load(['lignes.produit', 'tiers', 'tenant', 'entrepot', 'paiements', 'source']);
 
         // Ventilation de la TVA par taux (comme pour les documents de vente).
         $tvaBreakdown = $document->lignes

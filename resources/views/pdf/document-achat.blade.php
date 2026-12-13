@@ -2,83 +2,83 @@
 <html lang="fr">
 <head>
     <meta charset="utf-8">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: DejaVu Sans, sans-serif; font-size: 10px; color: #1e293b; padding: 24px; }
-        .header { width: 100%; margin-bottom: 24px; }
-        .header td { vertical-align: top; }
-        .doc-title { font-size: 22px; font-weight: bold; color: #059669; text-transform: uppercase; }
-        .doc-code { font-size: 13px; font-weight: bold; margin-top: 2px; }
-        .brouillon { color: #dc2626; font-size: 11px; font-weight: bold; margin-top: 4px; }
-        .company { font-size: 14px; font-weight: bold; }
-        .muted { color: #64748b; }
-        .box { border: 1px solid #cbd5e1; border-radius: 4px; padding: 10px; }
-        .box-title { font-size: 8px; text-transform: uppercase; letter-spacing: 1px; color: #64748b; margin-bottom: 4px; }
-        table.lignes { width: 100%; border-collapse: collapse; margin-top: 18px; }
-        table.lignes th { background: #0f172a; color: #fff; padding: 6px 8px; text-align: left; font-size: 9px; text-transform: uppercase; }
-        table.lignes th.num, table.lignes td.num { text-align: right; }
-        table.lignes td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
-        table.totaux { margin-top: 14px; width: 240px; margin-left: auto; border-collapse: collapse; }
-        table.totaux td { padding: 5px 8px; border-bottom: 1px solid #e2e8f0; }
-        table.totaux .grand td { font-weight: bold; font-size: 12px; background: #ecfdf5; border-top: 2px solid #059669; }
-        table.tva { border-collapse: collapse; margin-top: 14px; }
-        table.tva th, table.tva td { border: 1px solid #cbd5e1; padding: 4px 10px; font-size: 9px; }
-        table.tva th { background: #f1f5f9; }
-        .notes { margin-top: 18px; }
-        .footer { position: fixed; bottom: 0; left: 24px; right: 24px; border-top: 1px solid #cbd5e1; padding: 8px 0; font-size: 8px; color: #64748b; text-align: center; }
-    </style>
+    @include('pdf.partials.habillage')
 </head>
 <body>
 @php
     $titles = ['commande' => 'Bon de commande', 'reception' => 'Bon de réception', 'facture' => 'Facture fournisseur'];
-    $fmt = fn ($v) => number_format((float) $v, 2, ',', ' ');
+    $fmt = fn ($v) => number_format((float) $v, 2, ',', "\u{00A0}");
+    $qte = fn ($v) => rtrim(rtrim(number_format((float) $v, 3, ',', "\u{00A0}"), '0'), ',');
+    $taux = fn ($v) => rtrim(rtrim(number_format((float) $v, 2, ',', ''), '0'), ',')."\u{00A0}%";
+    $tiers = $document->tiers;
+    $avecRemise = $document->lignes->contains(fn ($l) => (float) $l->remise_percent > 0);
+    $paye = (float) $document->paiements->sum('montant');
+    $sources = ['commande' => 'Commande', 'reception' => 'Réception', 'facture' => 'Facture'];
 @endphp
 
-<table class="header">
+@if ($document->statut === 'brouillon')
+    <div class="filigrane">BROUILLON</div>
+@endif
+
+@include('pdf.partials.mentions', ['tenant' => $document->tenant, 'suffixe' => 'Document généré par '.config('app.name')])
+
+<table class="tete">
     <tr>
-        <td style="width: 55%;">
-            <div class="company">{{ $document->tenant->name }}</div>
-            <div class="muted">{{ $document->tenant->settings['address'] ?? '' }}</div>
-            <div class="muted">{{ $document->tenant->settings['city'] ?? '' }}</div>
+        <td style="width: 55%; padding-right: 20px;">
+            @include('pdf.partials.emetteur', ['tenant' => $document->tenant])
         </td>
-        <td style="text-align: right;">
-            <div class="doc-title">{{ $titles[$document->type] ?? 'Document' }}</div>
-            <div class="doc-code">{{ $document->code }}</div>
+        <td>
+            <div class="type">{{ mb_strtoupper($titles[$document->type] ?? 'Document') }}</div>
+            <div class="numero">N° {{ $document->code }}</div>
             @if ($document->statut === 'brouillon')
-                <div class="brouillon">BROUILLON — NON DÉFINITIF</div>
+                <div class="non-definitif">BROUILLON — NON DÉFINITIF</div>
             @endif
-            <div class="muted" style="margin-top: 6px;">Date : {{ $document->date_document?->format('d/m/Y') }}</div>
-            @if ($document->date_echeance)
-                <div class="muted">Échéance : {{ $document->date_echeance->format('d/m/Y') }}</div>
-            @endif
-            @if ($document->ref_fournisseur)
-                <div class="muted">Réf. fournisseur : {{ $document->ref_fournisseur }}</div>
-            @endif
+            <table class="reperes">
+                <tr><td class="libelle">Date</td><td><strong>{{ $document->date_document?->format('d/m/Y') }}</strong></td></tr>
+                @if ($document->date_echeance)
+                    <tr><td class="libelle">Échéance</td><td>{{ $document->date_echeance->format('d/m/Y') }}</td></tr>
+                @endif
+                @if ($document->ref_fournisseur)
+                    <tr><td class="libelle">Réf. fournisseur</td><td class="mono">{{ $document->ref_fournisseur }}</td></tr>
+                @endif
+                @if ($document->source)
+                    <tr><td class="libelle">{{ $sources[$document->source->type] ?? 'Origine' }}</td><td class="mono">{{ $document->source->code }}</td></tr>
+                @endif
+            </table>
         </td>
     </tr>
 </table>
 
-<table style="width: 100%;">
+<table class="blocs">
     <tr>
-        <td style="width: 48%; vertical-align: top;">
-            @if ($document->entrepot)
-                <div class="box">
-                    <div class="box-title">Livraison</div>
-                    <div style="font-weight: bold;">{{ $document->entrepot->name }}</div>
-                    @if ($document->entrepot->address)<div class="muted">{{ $document->entrepot->address }}</div>@endif
-                </div>
+        <td class="bloc accent" style="width: 55%;">
+            <div class="etiquette">Fournisseur</div>
+            <div class="nom">{{ $tiers->name }}</div>
+            @if ($tiers->address)<div class="bloc-ligne">{{ $tiers->address }}</div>@endif
+            @if ($tiers->city || $tiers->postal_code)
+                <div class="bloc-ligne">{{ trim(($tiers->postal_code ?? '').' '.($tiers->city ?? '')) }}</div>
             @endif
+            @php
+                $identifiants = array_filter([
+                    $tiers->ice ? 'ICE : '.$tiers->ice : null,
+                    $tiers->if_number ? 'I.F : '.$tiers->if_number : null,
+                    $tiers->rc ? 'R.C : '.$tiers->rc : null,
+                ]);
+                $contact = array_filter([$tiers->phone ? 'Tél. '.$tiers->phone : null, $tiers->email]);
+            @endphp
+            @if ($identifiants)<div class="bloc-ligne" style="margin-top: 3px;">{{ implode(' · ', $identifiants) }}</div>@endif
+            @if ($contact)<div class="bloc-ligne">{{ implode(' · ', $contact) }}</div>@endif
+            <div class="petit" style="margin-top: 3px;">Code fournisseur : {{ $tiers->code }}</div>
         </td>
         <td style="width: 4%;"></td>
-        <td style="width: 48%; vertical-align: top;">
-            <div class="box">
-                <div class="box-title">Fournisseur</div>
-                <div style="font-weight: bold; font-size: 11px;">{{ $document->tiers->name }}</div>
-                @if ($document->tiers->address)<div>{{ $document->tiers->address }}</div>@endif
-                @if ($document->tiers->city)<div>{{ $document->tiers->city }} {{ $document->tiers->postal_code }}</div>@endif
-                @if ($document->tiers->ice)<div class="muted">ICE : {{ $document->tiers->ice }}</div>@endif
-                @if ($document->tiers->if_number)<div class="muted">IF : {{ $document->tiers->if_number }}</div>@endif
-            </div>
+        <td class="bloc">
+            <div class="etiquette">Livraison</div>
+            @if ($document->entrepot)
+                <div class="bloc-ligne"><strong>{{ $document->entrepot->name }}</strong></div>
+                @if ($document->entrepot->address)<div class="bloc-ligne">{{ $document->entrepot->address }}</div>@endif
+            @else
+                <div class="bloc-ligne">À l’adresse de l’entreprise.</div>
+            @endif
         </td>
     </tr>
 </table>
@@ -86,54 +86,52 @@
 <table class="lignes">
     <thead>
         <tr>
-            <th style="width: 40%;">Désignation</th>
+            <th style="width: 70px;">Référence</th>
+            <th style="width: 46%;">Désignation</th>
             <th class="num">Qté</th>
-            <th class="num">P.U. HT</th>
-            <th class="num">Remise</th>
+            <th class="num">PU HT</th>
+            @if ($avecRemise)<th class="num">Remise</th>@endif
+            <th class="num">Montant HT</th>
             <th class="num">TVA</th>
-            <th class="num">Total HT</th>
         </tr>
     </thead>
     <tbody>
         @foreach ($document->lignes as $ligne)
             <tr>
+                <td class="ref">{{ $ligne->produit?->code }}</td>
                 <td>{{ $ligne->designation }}</td>
-                <td class="num">{{ rtrim(rtrim(number_format((float) $ligne->quantite, 3, ',', ' '), '0'), ',') }}</td>
+                <td class="num">{{ $qte($ligne->quantite) }}</td>
                 <td class="num">{{ $fmt($ligne->prix_unitaire) }}</td>
-                <td class="num">{{ (float) $ligne->remise_percent > 0 ? $fmt($ligne->remise_percent).' %' : '—' }}</td>
-                <td class="num">{{ number_format((float) $ligne->tva_rate, 0) }} %</td>
-                <td class="num">{{ $fmt($ligne->montant_ht) }}</td>
+                @if ($avecRemise)<td class="num">{{ (float) $ligne->remise_percent > 0 ? $taux($ligne->remise_percent) : '—' }}</td>@endif
+                <td class="num"><strong>{{ $fmt($ligne->montant_ht) }}</strong></td>
+                <td class="num">{{ $taux($ligne->tva_rate) }}</td>
             </tr>
         @endforeach
     </tbody>
 </table>
 
-<table style="width: 100%;">
+<div class="cloture">
+<table class="bas">
     <tr>
-        <td style="vertical-align: top;">
-            <table class="tva">
-                <thead>
-                    <tr><th>Taux TVA</th><th>Base HT</th><th>Montant TVA</th></tr>
-                </thead>
-                <tbody>
-                    @foreach ($tvaBreakdown as $line)
-                        <tr>
-                            <td>{{ number_format($line['rate'], 0) }} %</td>
-                            <td style="text-align: right;">{{ $fmt($line['ht']) }}</td>
-                            <td style="text-align: right;">{{ $fmt($line['tva']) }}</td>
-                        </tr>
-                    @endforeach
-                </tbody>
+        <td style="width: 55%; padding-right: 24px;">
+            <table class="cadres" style="margin-top: 0;">
+                <tr><td class="cadre"><div class="etiquette">Cachet et signature</div></td></tr>
             </table>
         </td>
-        <td style="vertical-align: top;">
+        <td>
             <table class="totaux">
-                <tr><td>Total HT</td><td style="text-align: right;">{{ $fmt($document->total_ht) }} MAD</td></tr>
-                <tr><td>Total TVA</td><td style="text-align: right;">{{ $fmt($document->total_tva) }} MAD</td></tr>
-                <tr class="grand"><td>Total TTC</td><td style="text-align: right;">{{ $fmt($document->total_ttc) }} MAD</td></tr>
+                <tr><td>Total HT</td><td class="valeur">{{ $fmt($document->total_ht) }} MAD</td></tr>
+                @foreach ($tvaBreakdown as $ligneTva)
+                    <tr>
+                        <td>TVA {{ $taux($ligneTva['rate']) }} <span class="petit">sur {{ $fmt($ligneTva['ht']) }}</span></td>
+                        <td class="valeur">{{ $fmt($ligneTva['tva']) }}</td>
+                    </tr>
+                @endforeach
+                <tr><td>Total TVA</td><td class="valeur">{{ $fmt($document->total_tva) }} MAD</td></tr>
+                <tr class="ttc"><td>Total TTC</td><td class="valeur">{{ $fmt($document->total_ttc) }} MAD</td></tr>
                 @if ($document->type === 'facture' && $document->paiements->isNotEmpty())
-                    <tr><td>Payé</td><td style="text-align: right;">{{ $fmt($document->paiements->sum('montant')) }} MAD</td></tr>
-                    <tr><td><strong>Reste à payer</strong></td><td style="text-align: right;"><strong>{{ $fmt((float) $document->total_ttc - (float) $document->paiements->sum('montant')) }} MAD</strong></td></tr>
+                    <tr class="sep"><td>Payé</td><td class="valeur">{{ $fmt($paye) }} MAD</td></tr>
+                    <tr class="du"><td>Reste à payer</td><td class="valeur">{{ $fmt((float) $document->total_ttc - $paye) }} MAD</td></tr>
                 @endif
             </table>
         </td>
@@ -141,18 +139,11 @@
 </table>
 
 @if ($document->notes)
-    <div class="notes">
-        <div class="box-title">Notes</div>
-        <div>{{ $document->notes }}</div>
+    <div class="remarques">
+        <div class="etiquette">Notes</div>
+        {!! nl2br(e($document->notes)) !!}
     </div>
 @endif
-
-<div class="footer">
-    {{ $document->tenant->name }}
-    @if (! empty($document->tenant->settings['ice'])) — ICE : {{ $document->tenant->settings['ice'] }} @endif
-    @if (! empty($document->tenant->settings['if'])) — IF : {{ $document->tenant->settings['if'] }} @endif
-    @if (! empty($document->tenant->settings['rc'])) — RC : {{ $document->tenant->settings['rc'] }} @endif
-    — Document généré par {{ config('app.name') }}
 </div>
 </body>
 </html>
