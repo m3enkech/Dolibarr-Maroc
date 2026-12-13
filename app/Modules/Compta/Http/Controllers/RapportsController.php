@@ -8,6 +8,7 @@ use App\Modules\Compta\Models\Ecriture;
 use App\Modules\Compta\Models\EcritureLigne;
 use App\Modules\Compta\Models\Exercice;
 use App\Modules\Compta\PlanComptableMarocain;
+use App\Modules\Compta\Rapports\Periode;
 use App\Modules\Compta\Services\ComptaService;
 use App\Modules\Compta\Services\EtatsSyntheseService;
 use App\Modules\Compta\Services\TvaExportService;
@@ -23,7 +24,9 @@ class RapportsController extends Controller
     /** États de synthèse CGNC : Bilan + CPC. */
     public function etatsSynthese(Request $request, EtatsSyntheseService $etats): JsonResponse
     {
-        return response()->json($etats->calculer($request->date('au')?->format('Y-m-d')));
+        // Forme condensée historique, désormais sur période (défaut : l'exercice
+        // en cours). Le détail par compte : compta/rapports/cpc et /bilan.
+        return response()->json($etats->calculer(null, Periode::depuisRequete($request)));
     }
 
     /** Balance âgée clients (créances) ou fournisseurs (dettes) par ancienneté. */

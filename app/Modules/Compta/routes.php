@@ -3,6 +3,7 @@
 use App\Modules\Compta\Http\Controllers\ClotureController;
 use App\Modules\Compta\Http\Controllers\ComptesController;
 use App\Modules\Compta\Http\Controllers\EcrituresController;
+use App\Modules\Compta\Http\Controllers\EtatsFinanciersController;
 use App\Modules\Compta\Http\Controllers\ImmobilisationsController;
 use App\Modules\Compta\Http\Controllers\LettrageController;
 use App\Modules\Compta\Http\Controllers\OuvertureController;
@@ -37,6 +38,17 @@ Route::prefix('compta')->group(function () {
     Route::get('etats-synthese', [RapportsController::class, 'etatsSynthese']);
     Route::get('tva', [RapportsController::class, 'tva']);
     Route::get('tva/export', [RapportsController::class, 'exportTva']);
+
+    // États sur période (CPC, bilan, balance, grand livre, journaux, flux
+    // réels) et leur export PDF / CSV / XLSX. Voir EtatsFinanciersController.
+    Route::get('rapports/cpc', [EtatsFinanciersController::class, 'cpc']);
+    Route::get('rapports/bilan', [EtatsFinanciersController::class, 'bilan']);
+    Route::get('rapports/balance', [EtatsFinanciersController::class, 'balance']);
+    Route::get('rapports/grand-livre', [EtatsFinanciersController::class, 'grandLivre']);
+    Route::get('rapports/journaux', [EtatsFinanciersController::class, 'journaux']);
+    Route::get('rapports/flux-tresorerie', [EtatsFinanciersController::class, 'flux']);
+    Route::get('rapports/{etat}/export', [EtatsFinanciersController::class, 'export'])
+        ->whereIn('etat', EtatsFinanciersController::ETATS);
 
     Route::get('ouverture/modele', [OuvertureController::class, 'modele']);
     Route::post('ouverture/previsualiser', [OuvertureController::class, 'previsualiser']);

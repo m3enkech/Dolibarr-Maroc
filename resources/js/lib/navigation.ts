@@ -33,6 +33,11 @@ export interface EntreeMenu {
     superadmin?: boolean;
     /** Enfant par défaut : actif quand aucun paramètre de requête n'est présent. */
     def?: boolean;
+    /**
+     * Famille d'un enfant de sous-menu (« Saisie », « États »…) : le menu
+     * titre chaque famille. Les enfants d'une même famille se suivent.
+     */
+    famille?: string;
 }
 
 export interface NoeudMenu extends Omit<EntreeMenu, 'to'> {
@@ -121,15 +126,23 @@ export const GROUPES: GroupeMenu[] = [
                 icone: 'compta',
                 domain: 'compta',
                 children: [
-                    { to: '/compta?section=ecritures', label: 'Écritures', domain: 'compta', def: true },
-                    { to: '/compta?section=balance', label: 'Balance', domain: 'compta' },
-                    { to: '/compta?section=balance-agee', label: 'Balance âgée', domain: 'compta' },
-                    { to: '/compta?section=rapprochement', label: 'Rapprochement bancaire', domain: 'compta' },
-                    { to: '/compta?section=etats', label: 'Bilan / CPC', domain: 'compta' },
-                    { to: '/compta?section=tva', label: 'État TVA', domain: 'compta' },
-                    { to: '/compta?section=immobilisations', label: 'Immobilisations', domain: 'compta' },
-                    { to: '/compta?section=cloture', label: 'Clôture', domain: 'compta' },
-                    { to: '/compta?section=plan', label: 'Plan comptable', domain: 'compta' },
+                    // Mêmes familles et mêmes pages que la barre de ComptaPage.
+                    { to: '/compta?section=ecritures', label: 'Écritures', domain: 'compta', def: true, famille: 'Saisie' },
+                    { to: '/compta?section=lettrage', label: 'Lettrage', domain: 'compta', famille: 'Saisie' },
+                    { to: '/compta?section=rapprochement', label: 'Rapprochement bancaire', domain: 'compta', famille: 'Saisie' },
+                    { to: '/compta?section=balance', label: 'Balance', domain: 'compta', famille: 'États' },
+                    { to: '/compta?section=grand-livre', label: 'Grand livre', domain: 'compta', famille: 'États' },
+                    { to: '/compta?section=journaux', label: 'Journaux', domain: 'compta', famille: 'États' },
+                    { to: '/compta?section=balance-agee', label: 'Balance âgée', domain: 'compta', famille: 'États' },
+                    { to: '/compta?section=etats', label: 'Bilan / CPC', domain: 'compta', famille: 'États' },
+                    { to: '/compta?section=flux-tresorerie', label: 'Flux de trésorerie', domain: 'compta', famille: 'États' },
+                    // Lue sous le droit « ventes » (celui de sa route).
+                    { to: '/compta?section=analyse-ventes', label: 'Analyse des ventes', domain: 'ventes', famille: 'États' },
+                    { to: '/compta?section=tva', label: 'État TVA', domain: 'compta', famille: 'États' },
+                    { to: '/compta?section=ouverture', label: 'Balance d\'ouverture', domain: 'compta', famille: 'Exercice' },
+                    { to: '/compta?section=immobilisations', label: 'Immobilisations', domain: 'compta', famille: 'Exercice' },
+                    { to: '/compta?section=cloture', label: 'Clôture', domain: 'compta', famille: 'Exercice' },
+                    { to: '/compta?section=plan', label: 'Plan comptable', domain: 'compta', famille: 'Exercice' },
                 ],
             },
         ],

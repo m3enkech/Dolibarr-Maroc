@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { useLangue, useT } from '@/lib/langue';
@@ -10,6 +10,7 @@ import SelecteurLangue from '@/components/SelecteurLangue';
 import Surcouche, { dialogueOuvert } from '@/components/Surcouche';
 import { MEDIA_LG, useMediaQuery } from '@/lib/useMediaQuery';
 import { NOM_APPLICATION } from '@/lib/marque';
+import { PARAMETRES_PERIODE } from '@/pages/compta/rapports/periode';
 import {
     filtrerGroupes,
     GROUPES,
@@ -89,6 +90,23 @@ function marque(position: Position | null, entree: EntreeMenu): 'page' | 'true' 
  * aria-controls, suivi de sa liste — ouverts d'office quand une de leurs
  * pages est affichée, et que l'utilisateur peut refermer.
  */
+/**
+ * Les enfants d'un sous-menu, regroupés par FAMILLE consécutive
+ * (« Saisie », « États », « Exercice » sous Comptabilité). Sans famille, un
+ * seul groupe sans titre : les autres sous-menus restent une liste simple.
+ */
+function familles(enfants: EntreeMenu[]): { famille: string | null; enfants: EntreeMenu[] }[] {
+    const groupes: { famille: string | null; enfants: EntreeMenu[] }[] = [];
+    for (const e of enfants) {
+        const famille = e.famille ?? null;
+        const dernier = groupes[groupes.length - 1];
+        if (dernier && dernier.famille === famille) dernier.enfants.push(e);
+        else groupes.push({ famille, enfants: [e] });
+    }
+
+    return groupes;
+}
+
 function MenuPrincipal({
     groupes,
     pied,
@@ -107,6 +125,24 @@ function MenuPrincipal({
     const t = useT();
     const { dir } = useLangue();
     const base = useId();
+    const location = useLocation();
+
+    /**
+     * D'un état comptable à l'autre, la période choisie suit (du, au,
+     * comparaison), comme par la barre de pages de /compta : deux chemins
+     * vers la même page donnent le même résultat.
+     */
+    const adresse = (to: string) => {
+        if (location.pathname !== '/compta' || !to.startsWith('/compta?')) return to;
+        const courant = new URLSearchParams(location.search);
+        const cible = new URLSearchParams(to.slice('/compta?'.length));
+        for (const nom of PARAMETRES_PERIODE) {
+            const v = courant.get(nom);
+            if (v) cible.set(nom, v);
+        }
+
+        return `/compta?${cible.toString()}`;
+    };
 
     const feuille = (m: EntreeMenu, enfant = false) => {
         if (m.soon) {
@@ -126,7 +162,7 @@ function MenuPrincipal({
         return (
             <li key={m.to}>
                 <Link
-                    to={m.to}
+                    to={adresse(m.to)}
                     aria-current={courant}
                     className={`${ENTREE} ${enfant ? 'min-h-9 py-1.5' : ''} ${courant ? ENTREE_COURANTE : ENTREE_REPOS}`}
                 >
@@ -177,7 +213,21 @@ function MenuPrincipal({
                     />
                 </button>
                 <ul id={idListe} hidden={!ouvert} className="ms-5 mt-0.5 space-y-0.5 border-s border-white/10 ps-2">
-                    {item.children.map((c) => feuille(c, true))}
+                    {familles(item.children).map(({ famille, enfants }, i) =>
+                        famille === null ? (
+                            <Fragment key={`sans-famille-${i}`}>{enfants.map((c) => feuille(c, true))}</Fragment>
+                        ) : (
+                            // Une famille titrée (« Saisie », « États ») : sa liste porte son nom.
+                            <li key={famille} className={i > 0 ? 'pt-2' : ''}>
+                                <p id={`${idListe}-${i}`} className="px-3 pb-0.5 text-[0.6875rem] font-semibold text-[#7F93A8]">
+                                    {t(famille)}
+                                </p>
+                                <ul aria-labelledby={`${idListe}-${i}`} className="space-y-0.5">
+                                    {enfants.map((c) => feuille(c, true))}
+                                </ul>
+                            </li>
+                        ),
+                    )}
                 </ul>
             </li>
         );

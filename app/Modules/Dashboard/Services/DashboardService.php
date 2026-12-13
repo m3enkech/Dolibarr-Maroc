@@ -6,7 +6,7 @@ use App\Models\User;
 use App\Modules\Achats\Models\DocumentAchat;
 use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Compta\Services\ComptaService;
-use App\Modules\Compta\Services\EtatsSyntheseService;
+use App\Modules\Compta\Services\EtatsFinanciersService;
 use App\Modules\Stock\Models\Stock;
 use App\Modules\Tresorerie\Services\PositionTresorerieService;
 use App\Modules\Tresorerie\Services\PrevisionnelService;
@@ -29,7 +29,7 @@ class DashboardService
     private const STATUTS_ACHAT = ['valide', 'recue_partielle', 'recue', 'paye'];
 
     public function __construct(
-        private readonly EtatsSyntheseService $etats,
+        private readonly EtatsFinanciersService $etats,
         private readonly ComptaService $compta,
         private readonly PositionTresorerieService $tresorerie,
         private readonly PrevisionnelService $previsionnel,
@@ -67,13 +67,15 @@ class DashboardService
             $encPrec = $this->encaissements($debutMoisPrec, $finMoisPrec);
             $kpis['encaissements_mois'] = $this->kpi($encMois, $encPrec);
 
-            $synthese = $this->etats->calculer($finMois->format('Y-m-d'));
             // Le chiffre de l'écran Trésorerie, sur lequel la carte ouvre : banques
             // et caisses AUJOURD'HUI, découverts compris, transit des chèques (5111)
             // à part. L'actif de trésorerie du bilan de fin de mois en différait
             // (soldes positifs seulement, 5111 compris, écritures datées d'après).
             $kpis['tresorerie'] = $this->kpi((float) $this->tresorerie->position($now->toDateString())['totaux']['general'], null);
-            $kpis['resultat'] = $this->kpi((float) $synthese['cpc']['resultat_net'], null);
+            // Résultat de l'EXERCICE EN COURS (01/01 → fin du mois), et non plus de
+            // la « période ouverte » qui cumulait tout depuis la reprise tant
+            // qu'aucun exercice n'était clôturé.
+            $kpis['resultat'] = $this->kpi($this->etats->resultatNet($debutAnnee->format('Y-m-d'), $finMois->format('Y-m-d')) / 100, null);
 
             $creances = $this->compta->balanceAgee('clients');
             $dettes = $this->compta->balanceAgee('fournisseurs');

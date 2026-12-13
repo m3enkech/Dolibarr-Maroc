@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Ventes\Http\Controllers\AnalyseVentesController;
 use App\Modules\Ventes\Http\Controllers\PrixController;
 use App\Modules\Ventes\Http\Controllers\VentesController;
 use Illuminate\Support\Facades\Route;
@@ -9,6 +10,10 @@ Route::prefix('ventes')->group(function () {
     // (celle du module) et non `catalogue` comme /tarifs/grille : c'est le
     // vendeur qui en a besoin, et une seule permission par route.
     Route::get('prix', [PrixController::class, 'index']);
+
+    // Analyse des ventes (factures − avoirs HT) sur période, et son export.
+    Route::get('analyse', [AnalyseVentesController::class, 'index']);
+    Route::get('analyse/export', [AnalyseVentesController::class, 'export']);
 
     Route::get('documents', [VentesController::class, 'index']);
     // Déclarée AVANT `documents/{document}`, sinon « annees » serait pris pour
