@@ -33,31 +33,40 @@ export type ProduitChoisi = ElementConnu;
  * affichée pendant la relecture (pas de clignotement), comme l'ancien <select>
  * relu à chaque ouverture du formulaire.
  */
-export function optionsRechercheProduits(types: TypeProduit[] | undefined, terme: string) {
+export function optionsRechercheProduits(
+    types: TypeProduit[] | undefined,
+    terme: string,
+    extras: { stock?: boolean; tarif?: boolean; tiersId?: number | null; quantite?: number } = {},
+) {
     const filtre = types !== undefined && types.length > 0 ? types.join(',') : undefined;
+    const { stock = false, tarif = false, tiersId = null } = extras;
+    // Quantité de la ligne : un prix dégressif (« dès 10 ») dépend d'elle. 1 à défaut.
+    const quantite = extras.quantite !== undefined && Number.isFinite(extras.quantite) && extras.quantite > 0 ? extras.quantite : 1;
 
     return {
-        queryKey: ['selecteur-produit', filtre ?? 'tous', terme],
+        queryKey: ['selecteur-produit', filtre ?? 'tous', terme, stock, tarif, tarif ? tiersId : null, tarif ? quantite : null],
         queryFn: async () =>
             (
                 await api.get<Paginated<Produit>>('/produits', {
-                    params: { search: terme === '' ? undefined : terme, type: filtre, per_page: TAILLE_PAGE },
+                    // `tri=pertinence` : référence ou code-barres exacts, puis
+                    // début du nom, puis le reste. `avec_stock` / `avec_tarif` :
+                    // stock disponible et prix au tarif du client, calculés par
+                    // le serveur (TarifService) — ceux que le choix posera.
+                    params: {
+                        search: terme === '' ? undefined : terme,
+                        type: filtre,
+                        tri: terme === '' ? undefined : 'pertinence',
+                        avec_stock: stock ? 1 : undefined,
+                        avec_tarif: tarif ? 1 : undefined,
+                        tiers_id: tarif && tiersId ? tiersId : undefined,
+                        quantite: tarif && quantite !== 1 ? quantite : undefined,
+                        per_page: TAILLE_PAGE,
+                    },
                 })
             ).data,
         networkMode: 'always' as const,
     };
 }
-
-/*
- * Largeur minimale de la liste. Nom, référence et prix tiennent mal dans les
- * 16 rem d'une liste de tiers : celle-ci déborde d'une colonne de document
- * étroite — mais jamais de l'écran. Un champ commence jusqu'à ~50 px du bord
- * (ligne de facture en carte : page, carte, ligne), et 20 rem de plus
- * dépassaient un téléphone de 360 px : la page défilait de côté tant que la
- * liste restait ouverte. `min-width` l'emportant sur `max-width`, c'est la
- * largeur minimale elle-même qu'il faut borner par l'écran (100 px de marge).
- */
-const LARGEUR_LISTE = 'min-w-[min(20rem,calc(100vw-6.25rem))]';
 
 /** Relecture d'un article venu d'ailleurs, quand l'appelant n'a pas son libellé. */
 function optionsFicheProduit(id: number | null) {
@@ -83,8 +92,16 @@ interface Props {
     /**
      * Prix montré à côté de chaque article : celui que le choix va reporter
      * (vente sur un devis, achat sur une commande fournisseur), ou aucun.
+     * `tarif` : le prix de vente AU TARIF DU CLIENT (`tiersId`), calculé par
+     * le serveur — celui que la ligne recevra, et non le prix catalogue.
      */
-    prix?: 'vente' | 'achat' | false;
+    prix?: 'vente' | 'achat' | 'tarif' | false;
+    /** Client dont le tarif s'applique (`prix="tarif"`) ; `null` : tarif par défaut. */
+    tiersId?: number | null;
+    /** Quantité de la ligne (`prix="tarif"`) : le prix affiché est celui de CETTE quantité (tarif dégressif). */
+    quantite?: number;
+    /** Montrer le stock disponible des articles stockés (tous entrepôts). */
+    avecStock?: boolean;
     /** Précision propre à l'écran, affichée sur l'option (« déjà dans l'inventaire »). */
     mention?: (produit: Produit) => string | null;
     /** Option « pas d'article » (valeur `null`) en tête de liste — « Ligne libre » sur un document. */
@@ -119,6 +136,9 @@ export default function SelecteurProduit({
     type,
     produitConnu = null,
     prix = 'vente',
+    tiersId = null,
+    quantite,
+    avecStock = false,
     mention,
     aucun,
     traduire = true,
@@ -141,8 +161,16 @@ export default function SelecteurProduit({
     };
 
     const rendreOption = (option: Produit, s: StyleOption) => {
-        const montant = prix === 'vente' ? option.sell_price : prix === 'achat' ? option.buy_price : null;
+        const montant =
+            prix === 'vente'
+                ? option.sell_price
+                : prix === 'achat'
+                  ? option.buy_price
+                  : prix === 'tarif'
+                    ? (option.prix_tarif ?? option.sell_price)
+                    : null;
         const precision = mention?.(option) ?? null;
+        const stock = avecStock && option.stock_disponible != null ? parseFloat(option.stock_disponible) : null;
 
         return (
             <>
@@ -156,20 +184,34 @@ export default function SelecteurProduit({
                     quatre ou cinq lettres sur un téléphone — précisément sur
                     l'article qu'il fallait reconnaître. Elles passent à la
                     ligne plutôt que de rogner la référence. */}
+                {/* Le nom EN ENTIER (il passe à la ligne) : deux « Toner 217A
+                    Adaptable » repris de Zoho se distinguent alors par leur
+                    référence, leur stock et leur prix, écrits dessous. */}
                 <span className="min-w-0 flex-1">
-                    <span dir="auto" className="block truncate font-medium">
+                    <span dir="auto" className="block break-words font-medium">
                         {option.name}
                     </span>
                     <span className={`flex min-w-0 flex-wrap gap-x-2 text-xs ${s.secondaire}`}>
-                        <span className="max-w-full truncate font-mono">{option.code}</span>
+                        <span className="max-w-full break-all font-mono">{option.code}</span>
+                        {stock !== null && (
+                            <span className={stock <= 0 ? 'text-amber-700' : undefined}>
+                                {t('Stock : {n}', { n: stock.toLocaleString('fr-FR', { maximumFractionDigits: 3 }) })}
+                            </span>
+                        )}
                         {precision !== null && <span>{precision}</span>}
                         {!option.is_active && <span>{t('Inactif')}</span>}
                     </span>
                 </span>
                 {/* HT : c'est le prix que reçoit la ligne (colonne « P.U. HT »). */}
                 {montant != null && (
-                    <span className="shrink-0 text-xs tabular-nums">
-                        {t('{montant} HT', { montant: formatMAD(montant) })}
+                    <span className="shrink-0 text-end text-xs tabular-nums">
+                        <span className="block whitespace-nowrap">{t('{montant} HT', { montant: formatMAD(montant) })}</span>
+                        {prix === 'tarif' && option.prix_tarif_origine === 'client' && (
+                            <span className={`block ${s.secondaire}`}>{t('Prix négocié')}</span>
+                        )}
+                        {prix === 'tarif' && option.prix_tarif_origine === 'categorie' && (
+                            <span className={`block ${s.secondaire}`}>{t('Tarif client')}</span>
+                        )}
                     </span>
                 )}
             </>
@@ -180,13 +222,14 @@ export default function SelecteurProduit({
         <ComboboxRecherche<Produit>
             {...reste}
             aucun={aucun}
-            recherche={(terme) => optionsRechercheProduits(types, terme)}
+            recherche={(terme) =>
+                optionsRechercheProduits(types, terme, { stock: avecStock, tarif: prix === 'tarif', tiersId, quantite })
+            }
             fiche={optionsFicheProduit}
             rendreOption={rendreOption}
             textes={textes}
             connu={produitConnu}
             traduire={traduire}
-            largeurListe={LARGEUR_LISTE}
             // Ce champ remplace des <select>, dans des formulaires de document
             // où il se répète à chaque ligne : Entrée n'y soumet jamais rien.
             entreeOuvre

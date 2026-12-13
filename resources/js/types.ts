@@ -108,6 +108,12 @@ export interface Produit {
     /** Liens signés, relatifs et temporaires vers l'image (null sans image). */
     image_url: string | null;
     image_mini_url: string | null;
+    /** Stock de tous les entrepôts — sur `avec_stock=1` seulement ; `null` pour un service ou un kit. */
+    stock_disponible?: string | null;
+    /** Prix de vente HT au tarif du client — sur `avec_tarif=1` seulement. */
+    prix_tarif?: string;
+    /** client = prix négocié ; categorie = catégorie du client ; defaut = catégorie par défaut. */
+    prix_tarif_origine?: 'client' | 'categorie' | 'defaut' | 'catalogue';
     created_at: string;
     updated_at: string;
 }
@@ -148,6 +154,8 @@ export interface ArticleDeLigne {
     id: number;
     code: string;
     name: string;
+    /** Lien signé de la miniature (null sans image). */
+    image_mini_url?: string | null;
 }
 
 export interface Paiement {

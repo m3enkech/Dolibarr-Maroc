@@ -9,6 +9,9 @@ use App\Modules\Catalogue\Http\Resources\ProduitResource;
 use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Catalogue\Services\ImageProduitService;
 use App\Modules\Catalogue\Services\ProduitService;
+use App\Modules\Catalogue\Services\TarifApplique;
+use App\Modules\Catalogue\Services\TarifService;
+use App\Modules\Tiers\Models\Tiers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -17,7 +20,7 @@ class ProduitsController extends Controller
 {
     public function __construct(private ProduitService $service) {}
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request, TarifService $tarifs): AnonymousResourceCollection
     {
         // `type` accepte une liste (`product,service`) : la composition d'un kit
         // cherche parmi les produits ET les services, jamais les kits. Filtrée
@@ -60,7 +63,22 @@ class ProduitsController extends Controller
                     'CASE WHEN LOWER(code) = ? OR LOWER(barcode) = ? THEN 0 ELSE 1 END',
                     [$exact, $exact],
                 );
+                // Puis, pour les sélecteurs (`tri=pertinence`), les noms qui
+                // COMMENCENT par le texte avant ceux qui le contiennent :
+                // « toner » montre les « Toner … » avant « Cartouche toner ».
+                // LOWER des deux côtés, calculé par le moteur.
+                if ($request->string('tri')->toString() === 'pertinence') {
+                    $query->orderByRaw(
+                        'CASE WHEN LOWER(name) LIKE LOWER(?) THEN 0 ELSE 1 END',
+                        [$request->string('search')->trim()->toString().'%'],
+                    );
+                }
             })
+            // Stock disponible (tous entrepôts), pour départager deux articles
+            // homonymes dans un sélecteur. À la demande seulement : la liste du
+            // catalogue n'en a pas besoin. La somme passe par le scope
+            // d'entreprise du modèle Stock.
+            ->when($request->boolean('avec_stock'), fn ($q) => $q->withSum('stocks as stock_disponible', 'quantite'))
             // L'identifiant départage les homonymes. Sans lui, PostgreSQL ne
             // garantit aucun ordre entre deux « Ramette A4 » : parcouru page à
             // page (catalogue complet de la caisse), un article pouvait
@@ -69,6 +87,29 @@ class ProduitsController extends Controller
             ->orderBy('name')
             ->orderBy('id')
             ->paginate($request->integer('per_page', 15));
+
+        // Prix de VENTE au tarif du client (ou de la catégorie par défaut) :
+        // celui que le choix posera sur la ligne. La règle reste celle de
+        // TarifService, lue en un seul appel pour toute la page. Un tiers
+        // d'une autre entreprise est introuvable sous le scope : ignoré.
+        // `quantite` : celle de la ligne, pour qu'un prix dégressif (« dès
+        // 10 ») soit celui affiché ET celui posé ; 1 à défaut ou si invalide.
+        if ($request->boolean('avec_tarif')) {
+            $client = $request->integer('tiers_id') > 0 ? Tiers::query()->find($request->integer('tiers_id')) : null;
+            $quantite = $request->float('quantite', 1.0);
+            $quantite = is_finite($quantite) && $quantite > 0 ? $quantite : 1.0;
+            $page = $produits->getCollection()->values();
+            $appliques = $tarifs->tarifsPour($client, $page->map(fn (Produit $p) => [$p, $quantite])->all());
+            foreach ($page as $i => $produit) {
+                $produit->setAttribute('prix_tarif', number_format($appliques[$i]->prix, 2, '.', ''));
+                // « defaut » : catégorie par défaut de l'entreprise (pas de
+                // client, ou client sans catégorie) — pas un tarif PROPRE au
+                // client, l'écran ne l'annonce pas comme tel.
+                $produit->setAttribute('prix_tarif_origine', $appliques[$i]->origine === TarifApplique::CATEGORIE && $appliques[$i]->categorieParDefaut
+                    ? 'defaut'
+                    : $appliques[$i]->origine);
+            }
+        }
 
         return ProduitResource::collection($produits);
     }

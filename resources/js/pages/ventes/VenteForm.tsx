@@ -813,15 +813,18 @@ export default function VenteForm() {
                 <div className="rounded-xl bg-white p-5 shadow-sm">
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                         {/* Recherche côté serveur : la liste chargée d'avance
-                            s'arrêtait aux 200 premiers tiers. Pas de filtre de
-                            rôle, comme avant — un devis part aussi vers un
-                            prospect. Écran resté en français : traduire={false}. */}
+                            s'arrêtait aux 200 premiers tiers. `pour="vente"` :
+                            clients, « les deux » et prospects (un devis part
+                            aussi vers un prospect), jamais un fournisseur pur —
+                            filtré par le serveur. Écran resté en français :
+                            traduire={false}. */}
                         <div className="min-w-0">
                             <label htmlFor="vente-tiers" className={label}>
                                 Client *
                             </label>
                             <SelecteurTiers
                                 id="vente-tiers"
+                                pour="vente"
                                 required
                                 compact
                                 traduire={false}
@@ -913,13 +916,18 @@ export default function VenteForm() {
                                         la liste chargée d'avance s'arrêtait aux 200 premiers
                                         articles. « Ligne libre » reste l'option de tête.
                                         Écran resté en français : traduire={false}.
-                                        Sans prix dans la liste (`prix={false}`) : elle
-                                        montrait le catalogue, alors que le choix pose le
-                                        tarif du client — deux prix pour un même geste. */}
+                                        Prix AU TARIF DU CLIENT (`prix="tarif"`, calculé
+                                        par le serveur pour la quantité de la ligne, comme
+                                        demanderTarif) : celui que le choix pose, pas le
+                                        catalogue — et le stock, pour départager deux
+                                        homonymes repris de Zoho. */}
                                     <SelecteurProduit
                                         id={`ligne-produit-${ligne.uid}`}
                                         traduire={false}
-                                        prix={false}
+                                        prix="tarif"
+                                        tiersId={tiersId ? Number(tiersId) : null}
+                                        quantite={parseFloat(ligne.quantite)}
+                                        avecStock
                                         aucun="Ligne libre"
                                         placeholder="Ligne libre — rechercher un article…"
                                         classesHauteur="py-2.5 xl:py-1.5"

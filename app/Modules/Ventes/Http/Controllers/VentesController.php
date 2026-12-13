@@ -10,6 +10,7 @@ use App\Modules\Ventes\Http\Resources\DocumentVenteResource;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Services\DocumentPdfService;
 use App\Modules\Ventes\Services\EFactureService;
+use App\Modules\Ventes\Services\FicheVenteService;
 use App\Modules\Ventes\Services\VenteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -137,12 +138,17 @@ class VentesController extends Controller
         return new DocumentVenteResource($this->service->create($request->validated()));
     }
 
-    public function show(DocumentVente $document): DocumentVenteResource
+    public function show(Request $request, DocumentVente $document, FicheVenteService $fiche): DocumentVenteResource
     {
         // `lignes.produit` : le formulaire de modification affiche l'article de
         // chaque ligne sans le relire une ligne à la fois (une requête ici,
         // au lieu d'une par ligne dans le navigateur).
-        return new DocumentVenteResource($document->load(['lignes.produit', 'tiers', 'paiements.compteTresorerie', 'source']));
+        $resource = new DocumentVenteResource($document->load(['lignes.produit', 'tiers', 'paiements.compteTresorerie', 'source']));
+
+        // La fiche de la pièce (`?fiche=1`) reçoit en plus le client, son
+        // encours, la chaîne des pièces liées, la TVA ventilée… Le formulaire
+        // de modification, qui n'en a pas l'usage, ne paie pas ces lectures.
+        return $request->boolean('fiche') ? $resource->additional(['fiche' => $fiche->pour($document, $request->user())]) : $resource;
     }
 
     public function update(UpdateDocumentVenteRequest $request, DocumentVente $document): DocumentVenteResource
@@ -215,8 +221,17 @@ class VentesController extends Controller
         ]);
     }
 
-    public function pdf(DocumentVente $document, DocumentPdfService $pdf)
+    /**
+     * Le PDF de la pièce : en pièce jointe (téléchargement, par défaut), ou à
+     * AFFICHER (`?affichage=inline`, Content-Disposition: inline) pour l'aperçu
+     * intégré à la fiche et l'ouverture dans un onglet.
+     */
+    public function pdf(Request $request, DocumentVente $document, DocumentPdfService $pdf)
     {
-        return $pdf->rendre($document)->download($document->code.'.pdf');
+        $rendu = $pdf->rendre($document);
+
+        return $request->string('affichage')->toString() === 'inline'
+            ? $rendu->stream($document->code.'.pdf')
+            : $rendu->download($document->code.'.pdf');
     }
 }

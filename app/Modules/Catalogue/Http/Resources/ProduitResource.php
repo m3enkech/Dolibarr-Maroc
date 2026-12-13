@@ -36,6 +36,18 @@ class ProduitResource extends JsonResource
             'stock_reappro' => $this->stock_reappro,
             'barcode' => $this->barcode,
             'is_active' => $this->is_active,
+            // À la demande du sélecteur d'articles seulement (`avec_stock`,
+            // `avec_tarif`) : absents des autres réponses. Le stock n'a de
+            // sens que pour un article stocké (ni service, ni kit).
+            'stock_disponible' => $this->when(
+                array_key_exists('stock_disponible', $this->resource->getAttributes()),
+                fn () => $this->type === 'product' ? number_format((float) $this->stock_disponible, 3, '.', '') : null,
+            ),
+            'prix_tarif' => $this->when($this->resource->getAttribute('prix_tarif') !== null, fn () => $this->prix_tarif),
+            'prix_tarif_origine' => $this->when(
+                $this->resource->getAttribute('prix_tarif_origine') !== null,
+                fn () => $this->prix_tarif_origine,
+            ),
             // Liens signés, relatifs et temporaires (null sans image) : une <img>
             // ne peut pas envoyer le jeton Bearer de l'API.
             ...ImageProduitService::liens($this->resource),
@@ -67,6 +79,8 @@ class ProduitResource extends JsonResource
             'id' => $produit->id,
             'code' => $produit->code,
             'name' => $produit->name,
+            // Miniature de la fiche de la pièce (lien signé, null sans image).
+            'image_mini_url' => ImageProduitService::liens($produit)['image_mini_url'],
         ]];
     }
 }

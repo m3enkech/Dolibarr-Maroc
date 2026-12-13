@@ -127,7 +127,7 @@ export default function SelecteurContrepartie({
             // Entrée sur la liste fermée l'ouvre au lieu d'enregistrer le
             // formulaire à moitié rempli.
             entreeOuvre
-            largeurListe="min-w-full"
+            largeurListe={0}
             aria-invalid={invalide}
             aria-describedby={decritPar}
         />

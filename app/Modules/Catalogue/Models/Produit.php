@@ -3,6 +3,7 @@
 namespace App\Modules\Catalogue\Models;
 
 use App\Core\Tenancy\BelongsToTenant;
+use App\Modules\Stock\Models\Stock;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -38,6 +39,12 @@ class Produit extends Model
     public function composants(): HasMany
     {
         return $this->hasMany(KitComposant::class, 'kit_id');
+    }
+
+    /** Quantités en stock, une ligne par entrepôt. */
+    public function stocks(): HasMany
+    {
+        return $this->hasMany(Stock::class);
     }
 
     /** Colis de vente (carton, palette…), exprimés en unité de stock. */

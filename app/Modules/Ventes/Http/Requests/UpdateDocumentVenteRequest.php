@@ -2,6 +2,8 @@
 
 namespace App\Modules\Ventes\Http\Requests;
 
+use App\Modules\Ventes\Models\DocumentVente;
+
 class UpdateDocumentVenteRequest extends StoreDocumentVenteRequest
 {
     public function rules(): array
@@ -24,5 +26,13 @@ class UpdateDocumentVenteRequest extends StoreDocumentVenteRequest
         $rules['lignes.*.source_ligne_id'] = ['nullable', 'integer'];
 
         return $rules;
+    }
+
+    /** Seul un CHANGEMENT de tiers est contrôlé : garder celui de la pièce reste permis. */
+    protected function exigeClient(int $tiersId): bool
+    {
+        $document = $this->route('document');
+
+        return ! ($document instanceof DocumentVente && (int) $document->tiers_id === $tiersId);
     }
 }

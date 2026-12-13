@@ -36,17 +36,25 @@ export interface ElementConnu {
 }
 
 /**
- * Nombre de propositions. De quoi reconnaître un nom dans la liste, pas de quoi
- * la faire défiler : au-delà, taper deux lettres de plus va plus vite.
+ * Nombre de propositions. Vingt ne suffisaient pas : une reprise Zoho compte
+ * des dizaines d'homonymes (« Toner … ») et un nom court (« aida ») en
+ * ramène plus encore — le bon client tombait au-delà, inaccessible. Cinquante
+ * se parcourent au défilement ; au-delà, le pied de liste invite à préciser.
+ * La liste est classée par pertinence (code exact, début du nom, le reste) :
+ * ce qu'on cherche vient en tête.
  */
-export const TAILLE_PAGE = 20;
+export const TAILLE_PAGE = 50;
 
-/** Hauteur maximale de la liste (l'ancien `max-h-72`), en pixels. */
-const HAUTEUR_LISTE = 288;
+/** Hauteur maximale de la liste, en pixels : les options tiennent sur deux lignes. */
+const HAUTEUR_LISTE = 352;
 /** Ce que la liste ne peut pas occuper : l'écart au champ, le pied de liste, une marge. */
 const RESERVE_POPUP = 48;
 /** En deçà, une liste devient illisible : on la laisse dépasser plutôt. */
 const HAUTEUR_LISTE_MIN = 120;
+/** Écart minimal entre la liste et le bord de l'écran, en pixels. */
+const MARGE_ECRAN = 8;
+/** Pas de PageHaut / PageBas dans la liste. */
+const PAS_PAGE = 10;
 
 /**
  * La recherche telle que la fournit un sélecteur : clé, appel, et
@@ -152,8 +160,13 @@ export interface PropsCombobox<T extends ElementConnu> {
      * carte, pour le doigt, plus bas en rangée).
      */
     classesHauteur?: string;
-    /** Largeur minimale de la liste, qui peut déborder d'un champ étroit. */
-    largeurListe?: string;
+    /**
+     * Largeur minimale SOUHAITÉE de la liste, en rem (0 : celle du champ). Elle
+     * déborde d'un champ étroit — à 262 px, « AIDA … » se lisait tronqué —
+     * mais jamais de l'écran : la largeur est bornée par la fenêtre et la liste
+     * glisse vers l'intérieur si elle dépasserait du bord (375 px compris).
+     */
+    largeurListe?: number;
     /**
      * Entrée sur la liste FERMÉE l'ouvre, au lieu de laisser le formulaire
      * autour se soumettre (soumission implicite d'un champ texte). Pour un
@@ -209,7 +222,7 @@ export default function ComboboxRecherche<T extends ElementConnu>({
     className = '',
     compact = false,
     classesHauteur,
-    largeurListe = 'min-w-64',
+    largeurListe = 28,
     entreeOuvre = false,
     effacerTabulable = true,
     sombre = false,
@@ -241,7 +254,14 @@ export default function ComboboxRecherche<T extends ElementConnu>({
     const [memorise, setMemorise] = useState<ElementConnu | null>(null);
     // Vers le haut quand la place manque en dessous : la caisse sur téléphone
     // coupe tout ce qui dépasse du bas de l'écran (racine en overflow-hidden).
-    const [placement, setPlacement] = useState({ versLeHaut: false, hauteur: HAUTEUR_LISTE });
+    // Largeur et décalage (vers l'intérieur de l'écran, en px, côté début de
+    // ligne) calculés à l'ouverture : voir `largeurListe`.
+    const [placement, setPlacement] = useState({
+        versLeHaut: false,
+        hauteur: HAUTEUR_LISTE,
+        largeur: 0,
+        decalage: 0,
+    });
 
     const saisieNette = (saisie ?? '').trim();
     // On retarde le TERME envoyé au serveur, jamais le champ, qui doit rester
@@ -416,10 +436,30 @@ export default function ComboboxRecherche<T extends ElementConnu>({
             const place = (versLeHaut ? dessus : dessous) - RESERVE_POPUP;
             const hauteur = Math.max(HAUTEUR_LISTE_MIN, Math.min(HAUTEUR_LISTE, place));
 
+            // Largeur : au moins celle du champ, idéalement `largeurListe`
+            // rem, jamais plus que l'écran moins ses marges. `clientWidth`
+            // exclut la barre de défilement.
+            const ecran = document.documentElement.clientWidth;
+            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+            const largeur = Math.round(
+                Math.min(Math.max(cadre.width, largeurListe * rem), ecran - 2 * MARGE_ECRAN),
+            );
+            // Ancrée au DÉBUT du champ (gauche en français, droite en arabe) ;
+            // si elle dépasse le bord opposé, elle glisse vers l'intérieur.
+            // Décalage négatif = vers le début de ligne, pour `inset-inline-start`.
+            const rtl = champ.current ? getComputedStyle(champ.current).direction === 'rtl' : false;
+            const depasse = rtl ? MARGE_ECRAN - (cadre.right - largeur) : cadre.left + largeur - (ecran - MARGE_ECRAN);
+            const decalage = depasse > 0 ? -Math.round(depasse) : 0;
+
             // Mesure appelée à chaque pas de défilement : l'état ne change (et
             // la liste ne se redessine) que si le placement change vraiment.
             setPlacement((avant) =>
-                avant.versLeHaut === versLeHaut && avant.hauteur === hauteur ? avant : { versLeHaut, hauteur },
+                avant.versLeHaut === versLeHaut &&
+                avant.hauteur === hauteur &&
+                avant.largeur === largeur &&
+                avant.decalage === decalage
+                    ? avant
+                    : { versLeHaut, hauteur, largeur, decalage },
             );
         };
 
@@ -435,7 +475,7 @@ export default function ComboboxRecherche<T extends ElementConnu>({
             visible?.removeEventListener('resize', mesurer);
             visible?.removeEventListener('scroll', mesurer);
         };
-    }, [ouvert]);
+    }, [ouvert, largeurListe]);
 
     // Option active, recalculée quand la liste change. Tant qu'elle ne répond
     // pas au texte tapé, AUCUNE (voir `listeFiable`). Sinon : la première si
@@ -502,6 +542,18 @@ export default function ComboboxRecherche<T extends ElementConnu>({
                 e.preventDefault();
                 if (!ouvert) return ouvrir();
                 if (listeFiable) setActif((i) => Math.max(i - 1, 0));
+                return;
+            // Cinquante propositions : de dix en dix, sans quitter le champ.
+            // Début et Fin restent au texte tapé (motif combobox de l'ARIA).
+            case 'PageDown':
+                if (!ouvert || !listeFiable) return;
+                e.preventDefault();
+                setActif((i) => Math.min(i + PAS_PAGE, options.length - 1));
+                return;
+            case 'PageUp':
+                if (!ouvert || !listeFiable) return;
+                e.preventDefault();
+                setActif((i) => Math.max(i - PAS_PAGE, 0));
                 return;
             case 'Enter':
                 // Liste fermée : le formulaire garde sa soumission implicite,
@@ -695,9 +747,8 @@ export default function ComboboxRecherche<T extends ElementConnu>({
             <div
                 hidden={!ouvert}
                 onMouseDown={(e) => e.preventDefault()}
-                className={`absolute start-0 z-30 w-full ${largeurListe} max-w-[calc(100vw-2rem)] ${
-                    placement.versLeHaut ? 'bottom-full mb-1' : 'top-full mt-1'
-                } ${s.popup}`}
+                style={{ insetInlineStart: placement.decalage, inlineSize: placement.largeur || undefined }}
+                className={`absolute z-30 w-full ${placement.versLeHaut ? 'bottom-full mb-1' : 'top-full mt-1'} ${s.popup}`}
             >
                 <ul
                     id={idListe}
@@ -722,11 +773,14 @@ export default function ComboboxRecherche<T extends ElementConnu>({
                                     // liste périmée (Entrée y attend la bonne).
                                     onClick={() => choisir(option)}
                                     onMouseMove={() => listeFiable && index !== actif && setActif(index)}
-                                    className={`flex min-h-10 cursor-pointer items-center gap-2 px-3 py-2 text-sm ${
+                                    // `items-start` : le nom s'écrit EN ENTIER, sur
+                                    // plusieurs lignes s'il le faut ; la coche et
+                                    // la miniature restent en haut.
+                                    className={`flex min-h-10 cursor-pointer items-start gap-2 px-3 py-2 text-sm ${
                                         index === actif ? s.optionActive : s.option
                                     }`}
                                 >
-                                    <span aria-hidden="true" className={`w-4 shrink-0 text-center ${s.coche}`}>
+                                    <span aria-hidden="true" className={`w-4 shrink-0 text-center leading-5 ${s.coche}`}>
                                         {choisi ? '✓' : ''}
                                     </span>
                                     {option === null ? (

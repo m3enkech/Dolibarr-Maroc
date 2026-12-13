@@ -34,8 +34,26 @@ class DocumentPdfService
         // pour les pièces liées (devis → commande → BL → facture → avoir).
         $document->load(['lignes.produit', 'lignes.conditionnement', 'tiers', 'tenant', 'paiements', 'entrepot', 'source.source.source']);
 
-        // Ventilation de la TVA par taux (exigence des factures marocaines).
-        $tvaBreakdown = $document->lignes
+        return [
+            'document' => $document,
+            'tvaBreakdown' => $this->ventilationTva($document),
+            // Article 145 du CGI : la facture porte le montant en toutes
+            // lettres, et c'est cette mention qui fait foi en cas de litige sur
+            // un chiffre mal imprimé.
+            'montantEnLettres' => MontantEnLettres::pour($document->total_ttc),
+        ];
+    }
+
+    /**
+     * Ventilation de la TVA par taux (exigence des factures marocaines), taux
+     * décroissants. Publique : la fiche de la pièce (FicheVenteService) montre
+     * la MÊME ventilation que le PDF.
+     *
+     * @return Collection<int, array{rate: float, ht: float, tva: float}>
+     */
+    public function ventilationTva(DocumentVente $document): Collection
+    {
+        return $document->lignes
             ->groupBy(fn ($ligne) => (string) $ligne->tva_rate)
             ->map(fn ($lignes, $rate) => [
                 'rate' => (float) $rate,
@@ -44,14 +62,5 @@ class DocumentPdfService
             ])
             ->sortByDesc('rate')
             ->values();
-
-        return [
-            'document' => $document,
-            'tvaBreakdown' => $tvaBreakdown,
-            // Article 145 du CGI : la facture porte le montant en toutes
-            // lettres, et c'est cette mention qui fait foi en cas de litige sur
-            // un chiffre mal imprimé.
-            'montantEnLettres' => MontantEnLettres::pour($document->total_ttc),
-        ];
     }
 }

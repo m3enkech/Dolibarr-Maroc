@@ -149,8 +149,12 @@ class AchatsController extends Controller
         return new DocumentAchatResource($document->fresh(['lignes', 'tiers', 'entrepot', 'paiements.compteTresorerie']));
     }
 
-    /** Bon de commande / réception / facture fournisseur au format PDF. */
-    public function pdf(DocumentAchat $document)
+    /**
+     * Bon de commande / réception / facture fournisseur au format PDF : en
+     * téléchargement (par défaut) ou à afficher (`?affichage=inline`) pour
+     * l'aperçu intégré à la fiche.
+     */
+    public function pdf(Request $request, DocumentAchat $document)
     {
         $document->load(['lignes.produit', 'tiers', 'tenant', 'entrepot', 'paiements', 'source']);
 
@@ -170,6 +174,8 @@ class AchatsController extends Controller
             'tvaBreakdown' => $tvaBreakdown,
         ]);
 
-        return $pdf->download($document->code.'.pdf');
+        return $request->string('affichage')->toString() === 'inline'
+            ? $pdf->stream($document->code.'.pdf')
+            : $pdf->download($document->code.'.pdf');
     }
 }

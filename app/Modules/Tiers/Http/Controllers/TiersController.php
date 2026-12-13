@@ -85,12 +85,36 @@ class TiersController extends Controller
                 fn ($q) => $q->where('is_client', true)->where('is_prospect', false))
             ->when($request->string('type')->toString() === 'prospect', fn ($q) => $q->where('is_prospect', true))
             ->when($request->string('type')->toString() === 'fournisseur', fn ($q) => $q->where('is_supplier', true))
+            // Le CÔTÉ d'une pièce : une vente ne part que vers un tiers qui
+            // achète (client, « les deux », prospect — un prospect est un
+            // client potentiel, is_client=true) ; un achat ne vient que d'un
+            // fournisseur (ou « les deux »). Filtré ICI et non à l'écran : un
+            // fournisseur pur proposé sur un devis (« DECATHLON MAROC FR-… »)
+            // finissait client d'une facture.
+            ->when($request->string('pour')->toString() === 'vente', fn ($q) => $q->where('is_client', true))
+            ->when($request->string('pour')->toString() === 'achat', fn ($q) => $q->where('is_supplier', true))
             ->when($request->string('lead_source')->isNotEmpty(),
                 fn ($q) => $q->where('lead_source', $request->string('lead_source')->toString()))
             // `actif` absent ou vide : tous. Un tiers désactivé garde son
             // historique et ses impayés — le cacher par défaut ferait oublier
             // qu'un ancien client doit encore de l'argent.
             ->when($request->filled('actif'), fn ($q) => $q->where('is_active', $request->boolean('actif')))
+            // Classement par PERTINENCE, demandé par les sélecteurs : le code
+            // ou l'ICE exacts d'abord, puis les noms qui COMMENCENT par le
+            // texte, puis ceux qui le contiennent. Sans lui, « aida » rangeait
+            // « AIDA SARL » derrière vingt « … Kaida … » alphabétiques. LOWER
+            // des deux côtés, calculé par le moteur : la casse et les accents
+            // y sont traités pareil pour la colonne et pour le texte.
+            ->when(
+                $request->string('tri')->toString() === 'pertinence' && $request->string('search')->trim()->isNotEmpty(),
+                function ($query) use ($request) {
+                    $terme = $request->string('search')->trim()->toString();
+                    $query->orderByRaw(
+                        'CASE WHEN LOWER(code) = LOWER(?) OR LOWER(ice) = LOWER(?) THEN 0 WHEN LOWER(name) LIKE LOWER(?) THEN 1 ELSE 2 END',
+                        [$terme, $terme, $terme.'%'],
+                    );
+                },
+            )
             // Départage des homonymes : l'annuaire client de la caisse se lit
             // page à page, et PostgreSQL ne garantit aucun ordre entre deux noms
             // égaux — un client pouvait tomber entre deux pages, absent hors ligne.

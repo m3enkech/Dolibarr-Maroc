@@ -287,7 +287,7 @@ export default function AchatForm() {
                                 commande passée à A). */}
                             <SelecteurTiers
                                 id="achat-tiers"
-                                type="fournisseur"
+                                pour="achat"
                                 required
                                 compact
                                 traduire={false}
@@ -391,6 +391,7 @@ export default function AchatForm() {
                                             id={`ligne-produit-${ligne.uid}`}
                                             traduire={false}
                                             prix="achat"
+                                            avecStock
                                             aucun="Ligne libre"
                                             placeholder="Ligne libre — rechercher un article…"
                                             classesHauteur="py-2.5 xl:py-1.5"

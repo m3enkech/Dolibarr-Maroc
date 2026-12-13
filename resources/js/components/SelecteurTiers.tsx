@@ -12,6 +12,13 @@ import type { Paginated, Tiers } from '@/types';
 /** Filtre de rôle compris par GET /tiers (`type`) — voir TiersController::index. */
 export type TypeTiers = 'client' | 'fournisseur' | 'prospect';
 
+/**
+ * Le CÔTÉ de la pièce (`pour`, filtré par le serveur) : une vente ne propose
+ * que les tiers qui achètent (clients, « les deux », prospects), un achat
+ * que ceux qui vendent (fournisseurs, « les deux »).
+ */
+export type CoteTiers = 'vente' | 'achat';
+
 /** Le strict nécessaire pour AFFICHER un tiers choisi, quand l'appelant le connaît déjà. */
 export type TiersChoisi = ElementConnu;
 
@@ -31,13 +38,21 @@ export type TiersChoisi = ElementConnu;
  * si elle répondait à ce qu'on venait de taper. Toujours partir : soit le
  * service worker répond, soit la requête échoue et l'échec se VOIT.
  */
-export function optionsRechercheTiers(type: TypeTiers | undefined, terme: string) {
+export function optionsRechercheTiers(type: TypeTiers | undefined, terme: string, pour?: CoteTiers) {
     return {
-        queryKey: ['selecteur-tiers', type ?? 'tous', terme],
+        queryKey: ['selecteur-tiers', type ?? 'tous', pour ?? 'tous', terme],
         queryFn: async () =>
             (
                 await api.get<Paginated<Tiers>>('/tiers', {
-                    params: { search: terme === '' ? undefined : terme, type, per_page: TAILLE_PAGE },
+                    // `tri=pertinence` : code ou ICE exacts, puis début du nom,
+                    // puis le reste (sans recherche, le serveur l'ignore).
+                    params: {
+                        search: terme === '' ? undefined : terme,
+                        type,
+                        pour,
+                        tri: terme === '' ? undefined : 'pertinence',
+                        per_page: TAILLE_PAGE,
+                    },
                 })
             ).data,
         networkMode: 'always' as const,
@@ -78,6 +93,8 @@ interface Props {
     onChange: (id: number | null, tiers: Tiers | null) => void;
     /** Restreint la recherche à un rôle. Sans filtre, chaque ligne affiche le rôle du tiers. */
     type?: TypeTiers;
+    /** Côté de la pièce : voir CoteTiers. Filtré par le serveur, pas à l'écran. */
+    pour?: CoteTiers;
     /** Identifiant du champ, pour un `<label htmlFor>`. */
     id?: string;
     required?: boolean;
@@ -131,7 +148,7 @@ interface Props {
  * ligne) vit dans ComboboxRecherche, partagé avec le choix d'un article ; ce
  * composant n'apporte que la requête, la ligne d'option et ses mots.
  */
-export default function SelecteurTiers({ type, tiersConnu = null, traduire = true, ...reste }: Props) {
+export default function SelecteurTiers({ type, pour, tiersConnu = null, traduire = true, ...reste }: Props) {
     const t = useTraduction(traduire);
 
     const textes: TextesCombobox = {
@@ -150,29 +167,50 @@ export default function SelecteurTiers({ type, tiersConnu = null, traduire = tru
     };
 
     const roleDe = (tiers: Tiers): string | null =>
-        tiers.is_prospect ? t('Prospect') : tiers.is_client ? t('Client') : tiers.is_supplier ? t('Fournisseur') : null;
+        tiers.is_prospect
+            ? t('Prospect')
+            : tiers.is_client && tiers.is_supplier
+              ? t('Client et fournisseur')
+              : tiers.is_client
+                ? t('Client')
+                : tiers.is_supplier
+                  ? t('Fournisseur')
+                  : null;
 
+    /*
+     * Le nom EN ENTIER sur sa ligne (il passe à la ligne plutôt que d'être
+     * rogné : « AIDA … » ne départageait pas deux sociétés), puis, en petit
+     * dessous, de quoi distinguer deux homonymes : rôle, code, ICE, ville.
+     */
     const rendreOption = (option: Tiers, s: StyleOption) => {
         const role = type === undefined ? roleDe(option) : null;
+        const details = [role, option.code, option.ice ? t('ICE {ice}', { ice: option.ice }) : null, option.city].filter(
+            (x): x is string => Boolean(x),
+        );
 
         return (
-            <>
+            <span className="min-w-0 flex-1">
                 {/* `dir="auto"` : un nom arabe dans une page française (et
                     l'inverse) garde son sens de lecture. */}
-                <span dir="auto" className="min-w-0 flex-1 truncate font-medium">
+                <span dir="auto" className="block break-words font-medium">
                     {option.name}
                 </span>
-                {!option.is_active && <span className={`shrink-0 text-xs ${s.secondaire}`}>{t('Inactif')}</span>}
-                {role !== null && <span className={`shrink-0 text-xs ${s.secondaire}`}>{role}</span>}
-                <span className={`shrink-0 font-mono text-xs ${s.secondaire}`}>{option.code}</span>
-            </>
+                <span className={`flex min-w-0 flex-wrap gap-x-2 text-xs ${s.secondaire}`}>
+                    {details.map((d, i) => (
+                        <span key={i} dir="auto" className="max-w-full break-words">
+                            {d}
+                        </span>
+                    ))}
+                    {!option.is_active && <span>{t('Inactif')}</span>}
+                </span>
+            </span>
         );
     };
 
     return (
         <ComboboxRecherche<Tiers>
             {...reste}
-            recherche={(terme) => optionsRechercheTiers(type, terme)}
+            recherche={(terme) => optionsRechercheTiers(type, terme, pour)}
             fiche={optionsFicheTiers}
             filtrerLocal={filtrerLocal}
             rendreOption={rendreOption}

@@ -167,7 +167,8 @@ class ChoixArticleTest extends TestCase
             ->assertOk()->json('data.lignes');
 
         $this->assertSame(
-            ['id' => $article['id'], 'code' => $article['code'], 'name' => 'Ramette A4 80g'],
+            // Avec sa miniature, pour la fiche de la pièce (sans image : null).
+            ['id' => $article['id'], 'code' => $article['code'], 'name' => 'Ramette A4 80g', 'image_mini_url' => null],
             $lignes[0]['produit'],
         );
         // Ligne libre : la clé est là, et vide.

@@ -9,12 +9,19 @@ import { useFeatures } from '@/lib/features';
 import { ChampCompteReglement, LibelleCompteReglement, useCompteReglement } from '@/components/CompteReglement';
 import { useConfirmer } from '@/components/Confirmation';
 import Surcouche from '@/components/Surcouche';
+import ApercuPdf, { versionPiece } from '@/components/ApercuPdf';
+import OngletsFiche, { PanneauOnglet, useOngletUrl } from '@/components/OngletsFiche';
 import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import { aujourdHui, dateFr } from '@/pages/tresorerie/commun';
 import type { DocumentAchat } from '@/types';
 
+const ONGLETS = ['detail', 'apercu'] as const;
+type OngletFiche = (typeof ONGLETS)[number];
+
 export default function AchatDetail() {
     const { id } = useParams();
+    const idBase = useId();
+    const [onglet, setOnglet] = useOngletUrl<OngletFiche>(ONGLETS, 'detail');
     const navigate = useNavigate();
     const { features } = useFeatures();
     const queryClient = useQueryClient();
@@ -169,7 +176,7 @@ export default function AchatDetail() {
                             </span>
                         </div>
                         <p className="mt-1 text-sm text-slate-500">
-                            {doc.tiers?.name} — {doc.date_document}
+                            {doc.tiers?.name} — {dateFr(doc.date_document)}
                             {doc.entrepot && ` · Entrepôt : ${doc.entrepot.name}`}
                             {doc.ref_fournisseur && ` · Réf. fournisseur : ${doc.ref_fournisseur}`}
                             {doc.source && (
@@ -233,176 +240,204 @@ export default function AchatDetail() {
                 {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
             </div>
 
-            <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                        <tr>
-                            <th className="px-4 py-3">Désignation</th>
-                            <th className="px-4 py-3 text-right">Qté</th>
-                            {isCommande && <th className="px-4 py-3 text-right">Reçu</th>}
-                            <th className="px-4 py-3 text-right">P.U. HT</th>
-                            <th className="px-4 py-3 text-right">TVA</th>
-                            <th className="px-4 py-3 text-right">Total HT</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                        {doc.lignes?.map((ligne) => {
-                            const recue = parseFloat(ligne.quantite_recue);
-                            const commandee = parseFloat(ligne.quantite);
-                            return (
-                                <tr key={ligne.id}>
-                                    <td className="px-4 py-3 text-slate-900">{ligne.designation}</td>
-                                    <td className="px-4 py-3 text-right tabular-nums text-slate-600">{commandee}</td>
-                                    {isCommande && (
-                                        <td className="px-4 py-3 text-right tabular-nums">
-                                            <span
-                                                className={
-                                                    recue >= commandee
-                                                        ? 'text-emerald-600'
-                                                        : recue > 0
-                                                          ? 'text-amber-600'
-                                                          : 'text-slate-400'
-                                                }
-                                            >
-                                                {recue} / {commandee}
-                                            </span>
-                                        </td>
-                                    )}
-                                    <td className="px-4 py-3 text-right tabular-nums text-slate-600">
-                                        {formatMAD(ligne.prix_unitaire)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right tabular-nums text-slate-600">
-                                        {formatTva(ligne.tva_rate)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-900">
-                                        {formatMAD(ligne.montant_ht)}
-                                    </td>
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
-                <div className="flex justify-end border-t border-slate-200 px-4 py-4">
-                    <div className="w-full space-y-1 text-sm sm:w-64">
-                        <div className="flex justify-between text-slate-600">
-                            <span>Total HT</span>
-                            <span className="tabular-nums">{formatMAD(doc.total_ht)}</span>
-                        </div>
-                        <div className="flex justify-between text-slate-600">
-                            <span>TVA</span>
-                            <span className="tabular-nums">{formatMAD(doc.total_tva)}</span>
-                        </div>
-                        <div className="flex justify-between border-t border-slate-200 pt-1 text-base font-semibold text-slate-900">
-                            <span>Total TTC</span>
-                            <span className="tabular-nums">{formatMAD(doc.total_ttc)}</span>
-                        </div>
-                    </div>
+            {/* Détail / Aperçu PDF, l'onglet dans l'adresse (voir OngletsFiche). */}
+            <OngletsFiche<OngletFiche>
+                idBase={idBase}
+                etiquette={`Vues de ${ACHAT_TYPE_LABELS[doc.type].toLowerCase()} ${doc.code}`}
+                courant={onglet}
+                onChoisir={setOnglet}
+                onglets={[
+                    { valeur: 'detail', libelle: 'Détail' },
+                    { valeur: 'apercu', libelle: 'Aperçu PDF' },
+                ]}
+            />
+
+            <PanneauOnglet idBase={idBase} valeur="apercu" courant={onglet}>
+                <div className="rounded-xl bg-white p-3 shadow-sm sm:p-4">
+                    <ApercuPdf
+                        chemin={`/achats/documents/${doc.id}/pdf`}
+                        nomFichier={`${doc.code}.pdf`}
+                        titre={`Aperçu PDF ${ACHAT_TYPE_LABELS[doc.type].toLowerCase()} ${doc.code}`}
+                        version={versionPiece(doc)}
+                        actif={onglet === 'apercu'}
+                    />
                 </div>
-            </div>
+            </PanneauOnglet>
 
-            {doc.type === 'facture' && doc.statut !== 'brouillon' && (
-                <div className="rounded-xl bg-white p-5 shadow-sm">
-                    <div className="mb-3 flex items-center justify-between">
-                        <h2 className="font-medium text-slate-900">Règlements fournisseur</h2>
-                        <div className="text-sm text-slate-600">
-                            Payé : <span className="font-medium tabular-nums">{formatMAD(doc.montant_paye ?? 0)}</span>
-                            {' — '}
-                            Reste :{' '}
-                            <span className="font-semibold tabular-nums text-slate-900">
-                                {formatMAD(doc.reste_a_payer ?? doc.total_ttc)}
-                            </span>
-                        </div>
-                    </div>
-
-                    {(doc.paiements?.length ?? 0) > 0 && (
-                        // Défilant : avec la colonne « Compte », le tableau dépasse un téléphone.
-                        <div className="mb-4 overflow-x-auto">
-                            <table className="w-full text-left text-sm">
-                                <thead className="text-xs uppercase tracking-wide text-slate-500">
-                                    <tr>
-                                        <th className="pb-2">Date</th>
-                                        <th className="pb-2">Mode</th>
-                                        <th className="pb-2">Référence</th>
-                                        {avecCompte && <th className="pb-2 text-start">Compte</th>}
-                                        <th className="pb-2 text-right">Montant</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {doc.paiements?.map((paiement) => (
-                                        <tr key={paiement.id}>
-                                            <td className="whitespace-nowrap py-2 pe-3 text-slate-600">{paiement.date_paiement}</td>
-                                            <td className="py-2 pe-3 text-slate-600">{MODES_PAIEMENT[paiement.mode] ?? paiement.mode}</td>
-                                            <td className="py-2 pe-3 text-slate-500">{paiement.reference ?? '—'}</td>
-                                            {avecCompte && (
-                                                <td className="py-2 pe-3 text-slate-600">
-                                                    <LibelleCompteReglement compte={paiement.compte_tresorerie} />
+            <PanneauOnglet idBase={idBase} valeur="detail" courant={onglet}>
+                <div className="space-y-4">
+                    <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
+                        <table className="w-full text-left text-sm">
+                            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                                <tr>
+                                    <th className="px-4 py-3">Désignation</th>
+                                    <th className="px-4 py-3 text-right">Qté</th>
+                                    {isCommande && <th className="px-4 py-3 text-right">Reçu</th>}
+                                    <th className="px-4 py-3 text-right">P.U. HT</th>
+                                    <th className="px-4 py-3 text-right">TVA</th>
+                                    <th className="px-4 py-3 text-right">Total HT</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {doc.lignes?.map((ligne) => {
+                                    const recue = parseFloat(ligne.quantite_recue);
+                                    const commandee = parseFloat(ligne.quantite);
+                                    return (
+                                        <tr key={ligne.id}>
+                                            <td className="px-4 py-3 text-slate-900">{ligne.designation}</td>
+                                            <td className="px-4 py-3 text-right tabular-nums text-slate-600">{commandee}</td>
+                                            {isCommande && (
+                                                <td className="px-4 py-3 text-right tabular-nums">
+                                                    <span
+                                                        className={
+                                                            recue >= commandee
+                                                                ? 'text-emerald-600'
+                                                                : recue > 0
+                                                                  ? 'text-amber-600'
+                                                                  : 'text-slate-400'
+                                                        }
+                                                    >
+                                                        {recue} / {commandee}
+                                                    </span>
                                                 </td>
                                             )}
-                                            <td className="whitespace-nowrap py-2 text-right tabular-nums font-medium text-slate-900">
-                                                {formatMAD(paiement.montant)}
+                                            <td className="px-4 py-3 text-right tabular-nums text-slate-600">
+                                                {formatMAD(ligne.prix_unitaire)}
+                                            </td>
+                                            <td className="px-4 py-3 text-right tabular-nums text-slate-600">
+                                                {formatTva(ligne.tva_rate)}
+                                            </td>
+                                            <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-900">
+                                                {formatMAD(ligne.montant_ht)}
                                             </td>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                        <div className="flex justify-end border-t border-slate-200 px-4 py-4">
+                            <div className="w-full space-y-1 text-sm sm:w-64">
+                                <div className="flex justify-between text-slate-600">
+                                    <span>Total HT</span>
+                                    <span className="tabular-nums">{formatMAD(doc.total_ht)}</span>
+                                </div>
+                                <div className="flex justify-between text-slate-600">
+                                    <span>TVA</span>
+                                    <span className="tabular-nums">{formatMAD(doc.total_tva)}</span>
+                                </div>
+                                <div className="flex justify-between border-t border-slate-200 pt-1 text-base font-semibold text-slate-900">
+                                    <span>Total TTC</span>
+                                    <span className="tabular-nums">{formatMAD(doc.total_ttc)}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {doc.type === 'facture' && doc.statut !== 'brouillon' && (
+                        <div className="rounded-xl bg-white p-5 shadow-sm">
+                            <div className="mb-3 flex items-center justify-between">
+                                <h2 className="font-medium text-slate-900">Règlements fournisseur</h2>
+                                <div className="text-sm text-slate-600">
+                                    Payé : <span className="font-medium tabular-nums">{formatMAD(doc.montant_paye ?? 0)}</span>
+                                    {' — '}
+                                    Reste :{' '}
+                                    <span className="font-semibold tabular-nums text-slate-900">
+                                        {formatMAD(doc.reste_a_payer ?? doc.total_ttc)}
+                                    </span>
+                                </div>
+                            </div>
+
+                            {(doc.paiements?.length ?? 0) > 0 && (
+                                // Défilant : avec la colonne « Compte », le tableau dépasse un téléphone.
+                                <div className="mb-4 overflow-x-auto">
+                                    <table className="w-full text-left text-sm">
+                                        <thead className="text-xs uppercase tracking-wide text-slate-500">
+                                            <tr>
+                                                <th className="pb-2">Date</th>
+                                                <th className="pb-2">Mode</th>
+                                                <th className="pb-2">Référence</th>
+                                                {avecCompte && <th className="pb-2 text-start">Compte</th>}
+                                                <th className="pb-2 text-right">Montant</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                            {doc.paiements?.map((paiement) => (
+                                                <tr key={paiement.id}>
+                                                    <td className="whitespace-nowrap py-2 pe-3 text-slate-600">{dateFr(paiement.date_paiement)}</td>
+                                                    <td className="py-2 pe-3 text-slate-600">{MODES_PAIEMENT[paiement.mode] ?? paiement.mode}</td>
+                                                    <td className="py-2 pe-3 text-slate-500">{paiement.reference ?? '—'}</td>
+                                                    {avecCompte && (
+                                                        <td className="py-2 pe-3 text-slate-600">
+                                                            <LibelleCompteReglement compte={paiement.compte_tresorerie} />
+                                                        </td>
+                                                    )}
+                                                    <td className="whitespace-nowrap py-2 text-right tabular-nums font-medium text-slate-900">
+                                                        {formatMAD(paiement.montant)}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+
+                            {doc.statut !== 'paye' && (
+                                <form onSubmit={ajouterPaiement} className="flex flex-wrap items-end gap-3">
+                                    <div>
+                                        <label className="mb-1 block text-xs font-medium text-slate-600">Montant (MAD)</label>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0.01"
+                                            required
+                                            value={montant}
+                                            onChange={(e) => setMontant(e.target.value)}
+                                            className="w-36 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="achat-paiement-mode" className="mb-1 block text-xs font-medium text-slate-600">
+                                            Mode
+                                        </label>
+                                        <select
+                                            id="achat-paiement-mode"
+                                            value={mode}
+                                            onChange={(e) => setMode(e.target.value)}
+                                            className="rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                                        >
+                                            {Object.entries(MODES_PAIEMENT).map(([value, labelText]) => (
+                                                <option key={value} value={value}>
+                                                    {labelText}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="mb-1 block text-xs font-medium text-slate-600">Référence</label>
+                                        <input
+                                            value={reference}
+                                            onChange={(e) => setReference(e.target.value)}
+                                            placeholder="N° chèque, virement…"
+                                            className="w-44 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                                        />
+                                    </div>
+                                    <ChampCompteReglement etat={compteReglement} id="achat-paiement-compte" />
+                                    <button type="submit" disabled={action.isPending} className={btnPrimary}>
+                                        Régler
+                                    </button>
+                                </form>
+                            )}
                         </div>
                     )}
 
-                    {doc.statut !== 'paye' && (
-                        <form onSubmit={ajouterPaiement} className="flex flex-wrap items-end gap-3">
-                            <div>
-                                <label className="mb-1 block text-xs font-medium text-slate-600">Montant (MAD)</label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0.01"
-                                    required
-                                    value={montant}
-                                    onChange={(e) => setMontant(e.target.value)}
-                                    className="w-36 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                                />
-                            </div>
-                            <div>
-                                <label htmlFor="achat-paiement-mode" className="mb-1 block text-xs font-medium text-slate-600">
-                                    Mode
-                                </label>
-                                <select
-                                    id="achat-paiement-mode"
-                                    value={mode}
-                                    onChange={(e) => setMode(e.target.value)}
-                                    className="rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                                >
-                                    {Object.entries(MODES_PAIEMENT).map(([value, labelText]) => (
-                                        <option key={value} value={value}>
-                                            {labelText}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-xs font-medium text-slate-600">Référence</label>
-                                <input
-                                    value={reference}
-                                    onChange={(e) => setReference(e.target.value)}
-                                    placeholder="N° chèque, virement…"
-                                    className="w-44 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                                />
-                            </div>
-                            <ChampCompteReglement etat={compteReglement} id="achat-paiement-compte" />
-                            <button type="submit" disabled={action.isPending} className={btnPrimary}>
-                                Régler
-                            </button>
-                        </form>
+                    {doc.notes && (
+                        <div className="rounded-xl bg-white p-5 shadow-sm">
+                            <h2 className="mb-2 font-medium text-slate-900">Notes</h2>
+                            <p className="whitespace-pre-wrap text-sm text-slate-600">{doc.notes}</p>
+                        </div>
                     )}
                 </div>
-            )}
-
-            {doc.notes && (
-                <div className="rounded-xl bg-white p-5 shadow-sm">
-                    <h2 className="mb-2 font-medium text-slate-900">Notes</h2>
-                    <p className="whitespace-pre-wrap text-sm text-slate-600">{doc.notes}</p>
-                </div>
-            )}
+            </PanneauOnglet>
 
             {effetOuvert && <FormulaireEffet doc={doc} onFermer={() => setEffetOuvert(false)} />}
         </div>
