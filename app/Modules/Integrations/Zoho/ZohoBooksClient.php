@@ -2,8 +2,8 @@
 
 namespace App\Modules\Integrations\Zoho;
 
+use App\Core\Images\ImageRefusee;
 use App\Modules\Catalogue\Services\ImageProduitService;
-use App\Modules\Catalogue\Services\ImageRefusee;
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;

@@ -83,6 +83,7 @@
 <table class="entete">
     <tr>
         <td style="width: 52%;">
+            @include('pdf.partials.logo', ['tenant' => $tiers->tenant])
             <div class="emetteur-nom">{{ $tiers->tenant->name }}</div>
             @if (! empty($s['address']))<div class="emetteur-ligne">{{ $s['address'] }}</div>@endif
             @if (! empty($s['city']) || ! empty($s['postal_code']))

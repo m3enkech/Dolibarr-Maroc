@@ -37,6 +37,7 @@
 <table style="width: 100%;">
     <tr>
         <td>
+            @include('pdf.partials.logo', ['tenant' => $document->tenant])
             <div class="company">{{ $document->tenant->name }}</div>
             <div class="muted">{{ $s['address'] ?? '' }}</div>
             <div class="muted">{{ $s['city'] ?? '' }}</div>

@@ -2,10 +2,16 @@
 
 namespace App\Modules\Parametres\Http\Controllers;
 
+use App\Core\Images\ImageNonStockee;
+use App\Core\Images\ImageRefusee;
+use App\Core\Tenancy\LogoEntrepriseService;
 use App\Core\Tenancy\Tenant;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 
 class ParametresController extends Controller
 {
@@ -100,6 +106,49 @@ class ParametresController extends Controller
         return response()->json(['data' => $this->payload($tenant->refresh())]);
     }
 
+    /**
+     * Pose (ou remplace) le logo de l'entreprise courante. Le type n'est PAS
+     * jugé sur l'extension ni sur le Content-Type annoncé : le service lit
+     * les octets eux-mêmes.
+     */
+    public function envoyerLogo(Request $request, LogoEntrepriseService $logos): JsonResponse
+    {
+        $request->validate([
+            // `max` en kilo-octets.
+            'logo' => ['required', 'file', 'max:'.(LogoEntrepriseService::OCTETS_MAX / 1024)],
+        ], [
+            'logo.required' => __('Choisissez un fichier image.'),
+            'logo.max' => __('Le logo dépasse 2 Mo.'),
+            'logo.uploaded' => __("Le logo n'a pas pu être envoyé (fichier trop lourd ?)."),
+        ]);
+
+        /** @var Tenant $tenant */
+        $tenant = $request->user()->tenant;
+
+        try {
+            $logos->enregistrer($tenant, (string) $request->file('logo')->get());
+        } catch (ImageRefusee $e) {
+            throw ValidationException::withMessages(['logo' => $e->getMessage()]);
+        } catch (ImageNonStockee $e) {
+            // Le fichier était bon, c'est le serveur qui n'a pas pu l'écrire.
+            Log::error('Logo d\'entreprise non stocké', ['tenant_id' => $tenant->id, 'raison' => $e->getMessage()]);
+
+            abort(Response::HTTP_INTERNAL_SERVER_ERROR, __("Le logo n'a pas pu être enregistré sur le serveur. Réessayez plus tard ou prévenez l'administrateur."));
+        }
+
+        return response()->json(['data' => $this->payload($tenant->refresh())]);
+    }
+
+    public function retirerLogo(Request $request, LogoEntrepriseService $logos): JsonResponse
+    {
+        /** @var Tenant $tenant */
+        $tenant = $request->user()->tenant;
+
+        $logos->retirer($tenant);
+
+        return response()->json(['data' => $this->payload($tenant->refresh())]);
+    }
+
     private function payload(Tenant $tenant): array
     {
         $settings = $tenant->settings ?? [];
@@ -114,6 +163,8 @@ class ParametresController extends Controller
             'plan' => $tenant->plan,
             'features' => $tenant->features(),
             'societe' => $societe,
+            // Lien signé et temporaire : une <img> n'envoie pas le jeton.
+            'logo_url' => LogoEntrepriseService::lien($tenant),
         ];
     }
 }

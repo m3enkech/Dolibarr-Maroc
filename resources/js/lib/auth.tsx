@@ -13,6 +13,8 @@ interface AuthState {
     register: (payload: RegisterPayload) => Promise<void>;
     acceptInvitation: (token: string, name: string, password: string) => Promise<void>;
     updateUser: (user: User) => void;
+    /** Met à jour l'entreprise affichée (le logo de la barre latérale, après un changement dans les Paramètres). */
+    updateTenant: (modif: Partial<Tenant>) => void;
     logout: () => Promise<void>;
     /** L'utilisateur a-t-il ce niveau d'accès sur un module ? */
     can: (domaine: string, action?: PermissionLevel) => boolean;
@@ -149,6 +151,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(u);
     };
 
+    const updateTenant = (modif: Partial<Tenant>) => {
+        setTenant((actuel) => {
+            if (!actuel) return actuel;
+            const maj = { ...actuel, ...modif };
+            localStorage.setItem('tenant', JSON.stringify(maj));
+            return maj;
+        });
+    };
+
     const logout = async () => {
         try {
             await api.post('/auth/logout');
@@ -179,6 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 register,
                 acceptInvitation,
                 updateUser,
+                updateTenant,
                 logout,
                 can,
             }}

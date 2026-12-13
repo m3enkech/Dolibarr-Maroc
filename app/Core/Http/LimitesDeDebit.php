@@ -208,6 +208,14 @@ class LimitesDeDebit
             ->by('image-produit:'.$r->ip())
             ->after(fn (Response $reponse) => $reponse->getStatusCode() >= 400
                 && $reponse->getStatusCode() !== Response::HTTP_GONE));
+
+        // --- Logo d'entreprise, lu par lien signé (barre latérale, Paramètres). ---
+        // Même règle que les images de produits, dans SON seau : seuls les
+        // refus comptent, pas les liens expirés.
+        RateLimiter::for('logo-entreprise', fn (Request $r) => Limit::perMinute(60)
+            ->by('logo-entreprise:'.$r->ip())
+            ->after(fn (Response $reponse) => $reponse->getStatusCode() >= 400
+                && $reponse->getStatusCode() !== Response::HTTP_GONE));
     }
 
     /**

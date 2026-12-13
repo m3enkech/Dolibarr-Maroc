@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Modules\Catalogue\Services;
+namespace App\Core\Images;
 
 use RuntimeException;
 

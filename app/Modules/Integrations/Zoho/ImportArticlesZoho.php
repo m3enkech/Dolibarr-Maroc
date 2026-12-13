@@ -3,9 +3,9 @@
 namespace App\Modules\Integrations\Zoho;
 
 use App\Core\Format\CleDeRapprochement;
+use App\Core\Images\ImageRefusee;
 use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Catalogue\Services\ImageProduitService;
-use App\Modules\Catalogue\Services\ImageRefusee;
 use App\Modules\Catalogue\Services\ProduitService;
 use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\Log;

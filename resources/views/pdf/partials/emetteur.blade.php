@@ -1,8 +1,9 @@
 {{-- L'émetteur : l'identité de l'entreprise du document (réglages « Société »),
      jamais une identité codée en dur — chaque entreprise imprime la sienne.
-     Les réglages n'ont pas (encore) de logo ni de forme juridique : le capital
-     est un texte libre, imprimé tel que saisi. --}}
+     Son logo en tête, s'il y en a un, le nom dessous. Pas (encore) de forme
+     juridique : le capital est un texte libre, imprimé tel que saisi. --}}
 @php $s = $tenant->settings ?? []; @endphp
+@include('pdf.partials.logo', ['tenant' => $tenant])
 <div class="emetteur-nom">{{ $tenant->name }}</div>
 @if (! empty($s['capital']))<div class="emetteur-ligne">Capital de {{ $s['capital'] }}</div>@endif
 @if (! empty($s['address']))<div class="emetteur-ligne">{{ $s['address'] }}</div>@endif

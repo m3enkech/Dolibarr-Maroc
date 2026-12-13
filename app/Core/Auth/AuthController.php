@@ -2,6 +2,7 @@
 
 namespace App\Core\Auth;
 
+use App\Core\Tenancy\LogoEntrepriseService;
 use App\Core\Tenancy\Tenant;
 use App\Http\Controllers\Controller;
 use App\Models\User;
@@ -53,7 +54,7 @@ class AuthController extends Controller
         return response()->json([
             'token' => $user->createToken('spa')->plainTextToken,
             'user' => $user,
-            'tenant' => $tenant,
+            'tenant' => $this->entreprise($tenant),
             'permissions' => $user->permissionsMap(),
         ], 201);
     }
@@ -88,7 +89,7 @@ class AuthController extends Controller
         return response()->json([
             'token' => $user->createToken('spa')->plainTextToken,
             'user' => $user,
-            'tenant' => $user->tenant,
+            'tenant' => $this->entreprise($user->tenant),
             'permissions' => $user->permissionsMap(),
         ]);
     }
@@ -99,7 +100,7 @@ class AuthController extends Controller
 
         return response()->json([
             'user' => $user,
-            'tenant' => $user->tenant,
+            'tenant' => $this->entreprise($user->tenant),
             'permissions' => $user->permissionsMap(),
         ]);
     }
@@ -123,8 +124,20 @@ class AuthController extends Controller
 
         return response()->json([
             'user' => $user->refresh(),
-            'tenant' => $user->tenant,
+            'tenant' => $this->entreprise($user->tenant),
             'permissions' => $user->permissionsMap(),
         ]);
+    }
+
+    /**
+     * L'entreprise telle que l'interface la reçoit, avec le lien signé de son
+     * logo (barre latérale). Relu à chaque chargement par /auth/me : un lien
+     * gardé en mémoire locale au-delà de sa vie est remplacé au suivant.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function entreprise(?Tenant $tenant): ?array
+    {
+        return $tenant === null ? null : [...$tenant->toArray(), 'logo_url' => LogoEntrepriseService::lien($tenant)];
     }
 }

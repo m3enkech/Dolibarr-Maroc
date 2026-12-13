@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { Features, Parametres as ParametresData, Societe } from '@/types';
 import { useT } from '@/lib/langue';
+import { useAuth } from '@/lib/auth';
+import LogoEntrepriseChamp from '@/components/LogoEntrepriseChamp';
 
 interface FeatureMeta {
     key: keyof Features;
@@ -50,8 +52,9 @@ const CHAMPS_SOCIETE: { key: keyof Societe; label: string; placeholder?: string;
     { key: 'postal_code', label: 'Code postal' },
 ];
 
-function SocieteSection({ societe }: { societe: Societe }) {
+function SocieteSection({ societe, logoUrl }: { societe: Societe; logoUrl: string | null }) {
     const t = useT();
+    const { can } = useAuth();
     const queryClient = useQueryClient();
     const [form, setForm] = useState<Societe>(societe);
     const [enregistre, setEnregistre] = useState(false);
@@ -77,6 +80,8 @@ function SocieteSection({ societe }: { societe: Societe }) {
                 Ces informations apparaissent sur vos factures PDF, la facture électronique (UBL) et l'export
                 SIMPL-TVA. Renseignez-les pour être en conformité.
             </p>
+
+            <LogoEntrepriseChamp logoUrl={logoUrl} nom={societe.name ?? ''} modifiable={can('parametres', 'write')} />
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {CHAMPS_SOCIETE.map((c) => (
@@ -132,7 +137,7 @@ export default function Parametres() {
 
             {isLoading && <div className="text-sm text-slate-400">{t('Chargement…')}</div>}
 
-            {data && <SocieteSection societe={data.societe} />}
+            {data && <SocieteSection societe={data.societe} logoUrl={data.logo_url} />}
 
             <section className="rounded-xl bg-white p-6 shadow-sm">
                 <h2 className="font-medium text-slate-900">{t('Modules')}</h2>

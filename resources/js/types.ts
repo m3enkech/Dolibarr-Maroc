@@ -3,6 +3,8 @@ export interface Tenant {
     name: string;
     slug: string;
     plan: string;
+    /** Lien signé et temporaire du logo (relu à chaque chargement par /auth/me), null sans logo. */
+    logo_url?: string | null;
 }
 
 export interface User {
@@ -727,6 +729,8 @@ export interface Parametres {
     plan: string;
     features: Features;
     societe: Societe;
+    /** Lien signé et temporaire du logo, null sans logo. */
+    logo_url: string | null;
 }
 
 export type PermissionLevel = 'none' | 'read' | 'write';

@@ -9,10 +9,10 @@ import type { Produit } from '@/types';
 const TYPES_ACCEPTES = ['image/jpeg', 'image/png', 'image/webp'];
 const OCTETS_MAX = 5 * 1024 * 1024;
 
-/** Le message d'un refus du serveur : le champ `image`, sinon le message général. */
-export function erreurImage(err: unknown, repli: string): string {
+/** Le message d'un refus du serveur : celui du champ envoyé (`image` par défaut, `logo` pour le logo), sinon le message général. */
+export function erreurImage(err: unknown, repli: string, champ = 'image'): string {
     const reponse = (err as { response?: { data?: { errors?: Record<string, string[]>; message?: string } } })?.response;
-    return reponse?.data?.errors?.image?.join(' ') ?? reponse?.data?.message ?? repli;
+    return reponse?.data?.errors?.[champ]?.join(' ') ?? reponse?.data?.message ?? repli;
 }
 
 /**

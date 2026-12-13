@@ -225,6 +225,10 @@ export default function Layout() {
     const [ouverts, setOuverts] = useState<Record<string, boolean>>({});
     const [menuMobile, setMenuMobile] = useState(false);
     const [recherche, setRecherche] = useState(false);
+    // Logo qui n'a pas chargé (lien signé périmé, fichier absent) : retenu par
+    // adresse, la pastille reprend sa place jusqu'au prochain lien.
+    const [logoEnEchec, setLogoEnEchec] = useState<string | null>(null);
+    const logo = tenant?.logo_url && tenant.logo_url !== logoEnEchec ? tenant.logo_url : null;
     const large = useMediaQuery(MEDIA_LG);
     const base = useId();
     const idTiroir = `${base}-tiroir`;
@@ -380,12 +384,21 @@ export default function Layout() {
         </button>
     );
 
-    // La tête de la barre : pastille, nom de l'application, société.
+    // La tête de la barre : logo de l'entreprise (à défaut la pastille), nom
+    // de l'application, société. Le logo est décoratif (alt vide) : le nom de
+    // la société est écrit juste à côté. Posé sur un fond blanc, car un logo
+    // à l'encre sombre disparaîtrait sur la barre.
     const tete = (fermer?: ReactNode) => (
         <div className="flex items-center gap-3 px-4 pb-3 pt-4">
-            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#059669] text-sm font-bold text-white">
-                {NOM_APPLICATION.charAt(0).toUpperCase()}
-            </span>
+            {logo ? (
+                <span className="flex h-8 max-w-24 shrink-0 items-center rounded-lg bg-white px-1.5 py-1">
+                    <img src={logo} alt="" width={80} height={24} decoding="async" onError={() => setLogoEnEchec(logo)} className="h-full w-auto max-w-full object-contain" />
+                </span>
+            ) : (
+                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#059669] text-sm font-bold text-white">
+                    {NOM_APPLICATION.charAt(0).toUpperCase()}
+                </span>
+            )}
             <div className="min-w-0 flex-1">
                 <p className="truncate text-[0.9375rem] font-semibold text-white">{NOM_APPLICATION}</p>
                 <p className="truncate text-xs text-[#9FB0C2]">{tenant?.name}</p>

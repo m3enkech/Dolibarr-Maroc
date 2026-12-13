@@ -2,9 +2,11 @@
 
 namespace App\Modules\Catalogue\Services;
 
+use App\Core\Images\ImageNonStockee;
+use App\Core\Images\ImageRefusee;
+use App\Core\Images\LectureSignee;
+use App\Core\Images\TraitementImage;
 use App\Modules\Catalogue\Models\Produit;
-use GdImage;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -15,17 +17,12 @@ use Illuminate\Support\Str;
  *
  * CINQ PARTIS PRIS.
  *
- * 1. LE CONTENU FAIT FOI, PAS L'EXTENSION. Un « photo.jpg » qui est en réalité
- *    un SVG ou une page HTML est refusé : on lit la signature des octets
- *    (getimagesizefromstring), et seuls JPEG, PNG et WebP passent. Le SVG est
- *    exclu par principe — c'est du XML qui peut porter du script.
- *
- * 2. RIEN DE CE QUI EST REÇU N'EST CONSERVÉ TEL QUEL. L'image est décodée puis
- *    RÉ-ENCODÉE par GD : les métadonnées EXIF (position GPS du téléphone qui a
- *    pris la photo, numéro de série de l'appareil) disparaissent, et avec
- *    elles tout contenu glissé derrière les pixels (un fichier « polyglotte »
- *    image + archive, par exemple). L'orientation EXIF est appliquée AVANT,
- *    sans quoi la photo d'un téléphone tenu droit sortirait couchée.
+ * 1. LE CONTENU FAIT FOI, PAS L'EXTENSION, et 2. RIEN DE CE QUI EST REÇU N'EST
+ *    CONSERVÉ TEL QUEL : contrôle des octets réels (JPEG, PNG, WebP ; jamais
+ *    de SVG), garde de mémoire, ré-encodage par GD qui efface l'EXIF après en
+ *    avoir appliqué l'orientation. Ces règles valent pour toute image reçue
+ *    et vivent dans App\Core\Images\TraitementImage (le logo des
+ *    entreprises les suit aussi).
  *
  * 3. LE STOCKAGE EST PRIVÉ. Disque `local` (storage/app/private), jamais
  *    public/ : une URL devinée ne mène à rien. Le chemin range chaque fichier
@@ -72,31 +69,7 @@ class ImageProduitService
     /** Voir image_source : le document Zoho dont l'image a été refusée. */
     public const MARQUE_REFUS = 'refus:';
 
-    /**
-     * Plafond absolu : une « bombe » de 20 000 × 20 000 pixels tient en
-     * quelques kilo-octets compressés. 30 mégapixels couvrent les appareils
-     * photo courants. Ce plafond NE SUFFIT PAS à protéger la mémoire : voir
-     * verifierMemoire(), qui juge selon le format et la mémoire restante.
-     */
-    private const PIXELS_MAX = 30_000_000;
-
-    /**
-     * Mémoire consommée par pixel pendant le DÉCODAGE, mesurée sur GD : environ
-     * 4 octets pour un JPEG ou un WebP (l'image en vraies couleurs seule), plus
-     * de 7 pour un PNG (libgd garde en plus tout le tampon décompressé). Arrondi
-     * au-dessus : mieux vaut refuser un PNG limite qu'une erreur fatale.
-     */
-    private const OCTETS_PAR_PIXEL_PNG = 8;
-
-    private const OCTETS_PAR_PIXEL_AUTRES = 5;
-
-    /** Réduction, miniature, encodage : petits devant le décodage, mais pas nuls. */
-    private const MARGE_MEMOIRE = 24 * 1024 * 1024;
-
-    private const TYPES_ACCEPTES = [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP];
-
-    /** Fenêtre d'arrondi de l'échéance des liens, en secondes. */
-    private const FENETRE_LIEN = 6 * 3600;
+    public function __construct(private TraitementImage $traitement = new TraitementImage) {}
 
     /**
      * Contrôle, ré-encode et pose l'image du produit, en remplaçant l'éventuelle
@@ -215,11 +188,8 @@ class ImageProduitService
             return ['image_url' => null, 'image_mini_url' => null];
         }
 
-        // Au moins une fenêtre entière de validité devant soi : un lien obtenu
-        // à 5 h 59 ne doit pas mourir à 6 h.
-        $expire = Carbon::createFromTimestamp(
-            (intdiv(time(), self::FENETRE_LIEN) + 2) * self::FENETRE_LIEN,
-        );
+        // Échéance arrondie (adresse stable, cache utile) : voir LectureSignee.
+        $expire = LectureSignee::echeance();
 
         $lien = fn (string $taille) => URL::temporarySignedRoute(self::ROUTE, $expire, [
             'produit' => $produit->id,
@@ -254,77 +224,19 @@ class ImageProduitService
      */
     private function preparer(string $octets): array
     {
-        if ($octets === '') {
-            throw new ImageRefusee(__('Le fichier est vide.'));
-        }
-
         if (strlen($octets) > self::OCTETS_MAX) {
             throw new ImageRefusee(__("L'image dépasse 5 Mo."));
         }
 
-        $infos = @getimagesizefromstring($octets);
-
-        if ($infos === false || ! in_array($infos[2], self::TYPES_ACCEPTES, true)) {
-            throw new ImageRefusee(__('Seules les images JPEG, PNG ou WebP sont acceptées.'));
-        }
-
-        if ($infos[0] < 1 || $infos[1] < 1 || $infos[0] * $infos[1] > self::PIXELS_MAX) {
-            throw new ImageRefusee(__("Les dimensions de l'image sont trop grandes."));
-        }
-
-        $this->verifierMemoire($infos[0] * $infos[1], $infos[2]);
-
-        $image = @imagecreatefromstring($octets);
-
-        if (! $image instanceof GdImage) {
-            throw new ImageRefusee(__("L'image est illisible ou endommagée."));
-        }
-
-        // Réduite AVANT d'être redressée : tourner l'original de 30 mégapixels
-        // en doublerait l'empreinte mémoire ; tourner 1 600 pixels ne coûte rien.
-        $grande = $this->reduire($image, self::COTE_GRANDE);
-        unset($image);
-
-        if ($infos[2] === IMAGETYPE_JPEG) {
-            $grande = $this->redresser($grande, $this->orientationExif($octets));
-        }
-        $mini = $this->reduire($grande, self::COTE_MINI);
+        // Contrôle du contenu, garde de mémoire, réduction et redressement :
+        // les règles communes à toute image reçue (voir TraitementImage).
+        [$grande] = $this->traitement->ouvrir($octets, self::COTE_GRANDE);
+        $mini = $this->traitement->reduire($grande, self::COTE_MINI);
 
         $webp = (imagetypes() & IMG_WEBP) !== 0;
+        $encoder = fn ($image) => $webp ? $this->traitement->encoderWebp($image) : $this->traitement->encoderJpeg($image);
 
-        return [
-            $this->encoder($grande, $webp),
-            $this->encoder($mini, $webp),
-            $webp ? 'webp' : 'jpg',
-        ];
-    }
-
-    /**
-     * Refuse AVANT le décodage une image que la mémoire restante ne permet pas
-     * de décoder.
-     *
-     * Le dépassement de memory_limit est une erreur FATALE : aucun catch ne la
-     * rattrape. Sans ce contrôle, un PNG uni de 30 mégapixels — 130 Ko
-     * seulement — rendrait un 500 au lieu d'un refus, et tuerait toute la
-     * reprise Zoho au milieu du catalogue. Jugé sur la mémoire RESTANTE, pas
-     * sur une constante : la même image passe en ligne de commande et peut être
-     * refusée dans une requête déjà chargée.
-     *
-     * @throws ImageRefusee
-     */
-    private function verifierMemoire(int $pixels, int $type): void
-    {
-        $limite = ini_parse_quantity((string) ini_get('memory_limit'));
-
-        if ($limite <= 0) {
-            return; // -1 : pas de limite.
-        }
-
-        $parPixel = $type === IMAGETYPE_PNG ? self::OCTETS_PAR_PIXEL_PNG : self::OCTETS_PAR_PIXEL_AUTRES;
-
-        if (memory_get_usage() + $pixels * $parPixel + self::MARGE_MEMOIRE > $limite) {
-            throw new ImageRefusee(__("Les dimensions de l'image sont trop grandes."));
-        }
+        return [$encoder($grande), $encoder($mini), $webp ? 'webp' : 'jpg'];
     }
 
     /** Le document Zoho derrière une éventuelle marque de refus (chaîne vide sans source). */
@@ -333,148 +245,6 @@ class ImageProduitService
         $source ??= '';
 
         return str_starts_with($source, self::MARQUE_REFUS) ? substr($source, strlen(self::MARQUE_REFUS)) : $source;
-    }
-
-    /** Ramène le plus grand côté à $cote (sans jamais agrandir), sur une image NEUVE. */
-    private function reduire(GdImage $source, int $cote): GdImage
-    {
-        $l = imagesx($source);
-        $h = imagesy($source);
-        $ratio = min(1, $cote / max($l, $h));
-        $nl = max(1, (int) round($l * $ratio));
-        $nh = max(1, (int) round($h * $ratio));
-
-        $cible = imagecreatetruecolor($nl, $nh);
-        // La transparence d'un PNG survit au WebP ; elle est aplatie sur du
-        // blanc pour le JPEG (voir encoder()).
-        imagealphablending($cible, false);
-        imagesavealpha($cible, true);
-        imagefill($cible, 0, 0, imagecolorallocatealpha($cible, 255, 255, 255, 127));
-        imagecopyresampled($cible, $source, 0, 0, 0, 0, $nl, $nh, $l, $h);
-
-        return $cible;
-    }
-
-    private function encoder(GdImage $image, bool $webp): string
-    {
-        ob_start();
-
-        if ($webp) {
-            imagewebp($image, null, 82);
-        } else {
-            // Le JPEG n'a pas de transparence : sans fond blanc, les zones
-            // transparentes d'un PNG sortiraient noires.
-            $fond = imagecreatetruecolor(imagesx($image), imagesy($image));
-            imagefill($fond, 0, 0, imagecolorallocate($fond, 255, 255, 255));
-            imagealphablending($fond, true);
-            imagecopy($fond, $image, 0, 0, 0, 0, imagesx($image), imagesy($image));
-            imagejpeg($fond, null, 85);
-        }
-
-        return (string) ob_get_clean();
-    }
-
-    /** Applique l'orientation EXIF (1 à 8) aux pixels, puisque l'EXIF va disparaître. */
-    private function redresser(GdImage $image, int $orientation): GdImage
-    {
-        $tourner = fn (GdImage $i, int $angle) => imagerotate($i, $angle, 0) ?: $i;
-
-        switch ($orientation) {
-            case 2:
-                imageflip($image, IMG_FLIP_HORIZONTAL);
-                break;
-            case 3:
-                $image = $tourner($image, 180);
-                break;
-            case 4:
-                imageflip($image, IMG_FLIP_VERTICAL);
-                break;
-            case 5:
-                imageflip($image, IMG_FLIP_VERTICAL);
-                $image = $tourner($image, -90);
-                break;
-            case 6:
-                $image = $tourner($image, -90);
-                break;
-            case 7:
-                imageflip($image, IMG_FLIP_HORIZONTAL);
-                $image = $tourner($image, -90);
-                break;
-            case 8:
-                $image = $tourner($image, 90);
-                break;
-        }
-
-        return $image;
-    }
-
-    /**
-     * L'orientation inscrite dans l'EXIF d'un JPEG, 1 (« droite ») à défaut.
-     *
-     * Lue à la main : l'extension exif n'est pas dans l'image Docker, et on
-     * n'a besoin que d'une étiquette (0x0112) de l'IFD0. Toute anomalie
-     * — segment tronqué, ordre d'octets inconnu — rend 1 : au pire la photo
-     * reste couchée, jamais d'erreur.
-     */
-    private function orientationExif(string $o): int
-    {
-        $longueur = strlen($o);
-        $pos = 2;
-
-        while ($pos + 4 <= $longueur && $o[$pos] === "\xFF") {
-            $marqueur = ord($o[$pos + 1]);
-
-            // Début des données d'image : plus aucun segment de métadonnées.
-            if ($marqueur === 0xDA || $marqueur === 0xD9) {
-                return 1;
-            }
-
-            $taille = (ord($o[$pos + 2]) << 8) | ord($o[$pos + 3]);
-
-            if ($marqueur === 0xE1 && substr($o, $pos + 4, 6) === "Exif\0\0") {
-                return $this->orientationTiff($o, $pos + 10, min($longueur, $pos + 2 + $taille));
-            }
-
-            $pos += 2 + $taille;
-        }
-
-        return 1;
-    }
-
-    private function orientationTiff(string $o, int $tiff, int $fin): int
-    {
-        $ordre = substr($o, $tiff, 2);
-
-        if ($ordre !== 'II' && $ordre !== 'MM') {
-            return 1;
-        }
-
-        $petit = $ordre === 'II';
-        $lire = function (int $a, int $n) use ($o, $fin, $petit): ?int {
-            if ($a < 0 || $a + $n > $fin) {
-                return null;
-            }
-
-            $v = unpack($n === 2 ? ($petit ? 'v' : 'n') : ($petit ? 'V' : 'N'), substr($o, $a, $n));
-
-            return $v === false ? null : $v[1];
-        };
-
-        $decalage = $lire($tiff + 4, 4);
-        $ifd = $decalage === null ? null : $tiff + $decalage;
-        $nombre = $ifd === null ? null : $lire($ifd, 2);
-
-        for ($i = 0; $i < ($nombre ?? 0); $i++) {
-            $entree = $ifd + 2 + $i * 12;
-
-            if ($lire($entree, 2) === 0x0112) {
-                $valeur = $lire($entree + 8, 2);
-
-                return $valeur !== null && $valeur >= 1 && $valeur <= 8 ? $valeur : 1;
-            }
-        }
-
-        return 1;
     }
 
     private static function cheminMini(string $chemin): string

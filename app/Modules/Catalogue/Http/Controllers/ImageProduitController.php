@@ -2,18 +2,18 @@
 
 namespace App\Modules\Catalogue\Http\Controllers;
 
+use App\Core\Images\ImageNonStockee;
+use App\Core\Images\ImageRefusee;
+use App\Core\Images\LectureSignee;
 use App\Core\Tenancy\Tenant;
 use App\Core\Tenancy\TenantScope;
 use App\Http\Controllers\Controller;
 use App\Modules\Catalogue\Http\Resources\ProduitResource;
 use App\Modules\Catalogue\Models\Produit;
-use App\Modules\Catalogue\Services\ImageNonStockee;
 use App\Modules\Catalogue\Services\ImageProduitService;
-use App\Modules\Catalogue\Services\ImageRefusee;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -76,12 +76,8 @@ class ImageProduitController extends Controller
      */
     public function lire(Request $request): Response
     {
-        if (! is_string($request->query('expires')) || ! URL::hasCorrectSignature($request, absolute: false)) {
-            return $this->refus(Response::HTTP_FORBIDDEN);
-        }
-
-        if (! URL::signatureHasNotExpired($request)) {
-            return $this->refus(Response::HTTP_GONE);
+        if (($refus = LectureSignee::refusDe($request)) !== null) {
+            return $refus;
         }
 
         $taille = $request->route('taille');
@@ -110,36 +106,11 @@ class ImageProduitController extends Controller
             return $this->refus(Response::HTTP_NOT_FOUND);
         }
 
-        // Le navigateur garde l'image tant que le lien vit, pas au-delà ; une
-        // image remplacée a une autre adresse (paramètre `v`).
-        $restant = max(0, (int) $request->query('expires') - time());
-
-        return response($contenu, Response::HTTP_OK, [
-            'Content-Type' => ImageProduitService::typeMime($chemin),
-            'Content-Length' => (string) strlen($contenu),
-            'Cache-Control' => 'private, max-age='.min($restant, 6 * 3600),
-            'Content-Disposition' => 'inline',
-        ] + $this->entetesCommuns());
+        return LectureSignee::image($request, $contenu, ImageProduitService::typeMime($chemin));
     }
 
     private function refus(int $statut): Response
     {
-        return response('', $statut, ['Cache-Control' => 'no-store'] + $this->entetesCommuns());
-    }
-
-    /** @return array<string, string> */
-    private function entetesCommuns(): array
-    {
-        return [
-            // Le navigateur ne doit JAMAIS deviner un autre type que celui
-            // annoncé : un octet mal interprété ne devient pas du HTML.
-            'X-Content-Type-Options' => 'nosniff',
-            // Ouverte seule dans un onglet, l'image n'exécute rien.
-            'Content-Security-Policy' => "default-src 'none'; sandbox",
-            // Seule l'application elle-même affiche ces images.
-            'Cross-Origin-Resource-Policy' => 'same-origin',
-            'Referrer-Policy' => 'no-referrer',
-            'X-Robots-Tag' => 'noindex, nofollow',
-        ];
+        return LectureSignee::refus($statut);
     }
 }
