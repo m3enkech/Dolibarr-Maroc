@@ -22,16 +22,17 @@ class StoreDocumentVenteRequest extends FormRequest
             'type' => ['required', Rule::in(DocumentVente::TYPES)],
             // Les closures interrogent les modèles scopés : un id d'un autre
             // tenant est invisible, donc rejeté.
-            // Une pièce de vente s'adresse à un CLIENT (prospects compris, ils
-            // portent is_client), comme l'achat exige un fournisseur et la
-            // caisse un client : le filtre `pour=vente` de la liste ne suffit
-            // pas, un appel direct de l'API ou un ancien onglet le contourne.
+            // Une pièce de vente s'adresse à un CLIENT ou à un PROSPECT (une
+            // piste du CRM n'est pas marquée client, et son premier devis doit
+            // passer), comme l'achat exige un fournisseur : le filtre
+            // `pour=vente` de la liste ne suffit pas, un appel direct de l'API
+            // ou un ancien onglet le contourne.
             'tiers_id' => ['required', 'integer', function (string $attribute, mixed $value, \Closure $fail) {
                 $tiers = Tiers::whereKey($value)->first();
                 if ($tiers === null) {
                     $fail('Ce tiers n\'existe pas.');
-                } elseif (! $tiers->is_client && $this->exigeClient((int) $value)) {
-                    $fail('Ce tiers n\'est pas un client.');
+                } elseif (! $tiers->is_client && ! $tiers->is_prospect && $this->exigeClient((int) $value)) {
+                    $fail('Ce tiers n\'est ni un client ni un prospect.');
                 }
             }],
             'date_document' => ['nullable', 'date'],

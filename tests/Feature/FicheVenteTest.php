@@ -100,6 +100,27 @@ class FicheVenteTest extends TestCase
         $this->assertCount(4, $this->noms('/api/v1/tiers?search=decathlon'));
     }
 
+    /**
+     * Le cas de production : « Société GEONAS Ingénierie », prospect du CRM NON
+     * marqué client, introuvable dans le devis et refusé par le serveur.
+     */
+    public function test_un_prospect_non_marque_client_recoit_son_devis(): void
+    {
+        $prospect = $this->tiers(['name' => 'Société GEONAS Ingénierie', 'is_client' => false, 'is_prospect' => true]);
+        $fournisseur = $this->tiers(['name' => 'GEONAS Fournitures', 'is_client' => false, 'is_supplier' => true]);
+
+        $this->assertSame(['Société GEONAS Ingénierie'], $this->noms('/api/v1/tiers?search=geonas&pour=vente'));
+
+        $piece = fn (int $tiersId) => $this->withToken($this->jeton)->postJson('/api/v1/ventes/documents', [
+            'type' => 'devis',
+            'tiers_id' => $tiersId,
+            'lignes' => [['designation' => 'Étude', 'quantite' => 1, 'prix_unitaire' => 1000, 'tva_rate' => 20]],
+        ]);
+
+        $piece($prospect->id)->assertCreated();
+        $piece($fournisseur->id)->assertUnprocessable()->assertJsonValidationErrors('tiers_id');
+    }
+
     public function test_le_classement_par_pertinence_met_le_code_exact_puis_le_debut_du_nom(): void
     {
         $this->tiers(['name' => 'Bureau Kaida', 'is_client' => true]);
@@ -287,7 +308,7 @@ class FicheVenteTest extends TestCase
         // Le filtre de la liste ne suffit pas : un appel direct est refusé.
         $this->withToken($this->jeton)->postJson('/api/v1/ventes/documents', [
             'type' => 'facture', 'tiers_id' => $fournisseur->id, 'lignes' => $ligne,
-        ])->assertUnprocessable()->assertJsonValidationErrors(['tiers_id' => 'Ce tiers n\'est pas un client.']);
+        ])->assertUnprocessable()->assertJsonValidationErrors(['tiers_id' => 'Ce tiers n\'est ni un client ni un prospect.']);
 
         $devis = $this->withToken($this->jeton)->postJson('/api/v1/ventes/documents', [
             'type' => 'devis', 'tiers_id' => $client->id, 'lignes' => $ligne,

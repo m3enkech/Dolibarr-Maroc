@@ -91,7 +91,10 @@ class TiersController extends Controller
             // fournisseur (ou « les deux »). Filtré ICI et non à l'écran : un
             // fournisseur pur proposé sur un devis (« DECATHLON MAROC FR-… »)
             // finissait client d'une facture.
-            ->when($request->string('pour')->toString() === 'vente', fn ($q) => $q->where('is_client', true))
+            // Un prospect n'est pas toujours marqué client (une piste du CRM ne
+            // l'est pas) : sans lui, impossible de lui faire son premier devis.
+            ->when($request->string('pour')->toString() === 'vente', fn ($q) => $q->where(
+                fn ($q) => $q->where('is_client', true)->orWhere('is_prospect', true)))
             ->when($request->string('pour')->toString() === 'achat', fn ($q) => $q->where('is_supplier', true))
             ->when($request->string('lead_source')->isNotEmpty(),
                 fn ($q) => $q->where('lead_source', $request->string('lead_source')->toString()))
