@@ -2,6 +2,7 @@
 
 namespace App\Modules\Achats\Http\Controllers;
 
+use App\Core\Activite\JournalActivite;
 use App\Core\Http\PageImpression;
 use App\Http\Controllers\Controller;
 use App\Modules\Achats\Http\Requests\StoreCommandeReapproRequest;
@@ -156,6 +157,12 @@ class AchatsController extends Controller
      * téléchargement (par défaut) ou à afficher (`?affichage=inline`) pour
      * l'aperçu intégré à la fiche.
      */
+    /** Le journal d'activité de la pièce, complété de ce qui est daté en base. */
+    public function historique(DocumentAchat $document, JournalActivite $journal): JsonResponse
+    {
+        return response()->json(['data' => $journal->historiqueAchat($document)]);
+    }
+
     public function pdf(Request $request, DocumentAchat $document)
     {
         $pdf = Pdf::loadView('pdf.document-achat', $this->donneesVue($document));

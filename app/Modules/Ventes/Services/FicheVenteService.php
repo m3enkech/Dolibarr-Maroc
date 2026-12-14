@@ -150,7 +150,7 @@ class FicheVenteService
      *
      * @return list<array<string, mixed>>
      */
-    private function aval(DocumentVente $document): array
+    public function aval(DocumentVente $document): array
     {
         $resultat = [];
         $vus = [$document->id => true];

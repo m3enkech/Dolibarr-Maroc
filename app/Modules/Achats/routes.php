@@ -22,4 +22,6 @@ Route::prefix('achats')->group(function () {
     Route::get('documents/{document}/pdf', [AchatsController::class, 'pdf']);
     // Le même document en HTML, pour la page d'impression du navigateur.
     Route::get('documents/{document}/impression', [AchatsController::class, 'impression']);
+    // Le journal d'activité de la pièce (créée, validée, reçue, payée…).
+    Route::get('documents/{document}/historique', [AchatsController::class, 'historique']);
 });

@@ -87,6 +87,7 @@ export default function VueEnsembleTiers({
     lienModifier,
     clientSuppose,
     onSaisirOuverture,
+    sansRevenus = false,
 }: {
     tiers: Tiers;
     reponse?: VueEnsembleReponse;
@@ -104,6 +105,8 @@ export default function VueEnsembleTiers({
     clientSuppose: boolean;
     /** Proposé seulement à qui peut écrire en compta. */
     onSaisirOuverture?: () => void;
+    /** Le graphique des revenus est déjà donné par la vue 360 : on ne le répète pas. */
+    sansRevenus?: boolean;
 }) {
     const t = useT();
     const vue = reponse?.data;
@@ -146,7 +149,7 @@ export default function VueEnsembleTiers({
                                         onSaisirOuverture={onSaisirOuverture}
                                     />
                                 )}
-                                {vue.revenus && (
+                                {vue.revenus && !sansRevenus && (
                                     <CarteRevenus
                                         revenus={vue.revenus}
                                         periode={periode}

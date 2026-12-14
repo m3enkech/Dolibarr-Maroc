@@ -2,6 +2,7 @@
 
 namespace App\Modules\Ventes\Services;
 
+use App\Core\Activite\JournalActivite;
 use App\Core\Sequences\SequenceService;
 use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Catalogue\Models\ProduitConditionnement;
@@ -34,6 +35,7 @@ class VenteService
         private SequenceService $sequences,
         private TarifService $tarifs,
         private CompteDeReglement $compteDeReglement,
+        private JournalActivite $journal,
     ) {}
 
     public function create(array $data): DocumentVente
@@ -70,6 +72,8 @@ class VenteService
             ]);
 
             $this->syncLignes($document, $data['lignes']);
+
+            $this->journal->vente($document, JournalActivite::CREE, ['code' => $document->code]);
 
             // load() plutôt que fresh() : on garde l'instance créée
             // (wasRecentlyCreated) pour que l'API réponde 201.
@@ -183,7 +187,11 @@ class VenteService
     public function delete(DocumentVente $document): void
     {
         $this->assertBrouillon($document);
-        $document->delete();
+
+        DB::transaction(function () use ($document) {
+            $this->journal->vente($document, JournalActivite::SUPPRIME, ['code' => $document->code]);
+            $document->delete();
+        });
     }
 
     /**
@@ -298,6 +306,9 @@ class VenteService
                 'total_ttc' => round($totalHt + $totalTva, 2),
             ]);
 
+            $this->journal->vente($bl, JournalActivite::CREE, ['code' => $bl->code, 'source' => JournalActivite::reference($commande), 'partielle' => true]);
+            $this->journal->vente($commande, JournalActivite::CONVERTI, ['vers' => JournalActivite::reference($bl), 'partielle' => true]);
+
             return $bl->fresh(['lignes', 'tiers']);
         });
     }
@@ -396,6 +407,8 @@ class VenteService
                 $this->reporterLivraison($document->fresh(['lignes']));
             }
 
+            $this->journaliserValidation($document);
+
             match ($document->type) {
                 DocumentVente::TYPE_DEVIS => event(new DevisValide($document)),
                 DocumentVente::TYPE_COMMANDE => event(new CommandeValidee($document)),
@@ -423,7 +436,10 @@ class VenteService
             ]);
         }
 
-        $document->update(['statut' => $statut]);
+        DB::transaction(function () use ($document, $statut) {
+            $document->update(['statut' => $statut]);
+            $this->journal->vente($document, $statut === DocumentVente::STATUT_ACCEPTE ? JournalActivite::ACCEPTE : JournalActivite::REFUSE);
+        });
 
         return $document->fresh(['lignes', 'tiers']);
     }
@@ -496,7 +512,11 @@ class VenteService
             // Transformer un devis validé vaut acceptation.
             if ($source->type === DocumentVente::TYPE_DEVIS && $source->statut === DocumentVente::STATUT_VALIDE) {
                 $source->update(['statut' => DocumentVente::STATUT_ACCEPTE]);
+                $this->journal->vente($source, JournalActivite::ACCEPTE, ['par_conversion' => true]);
             }
+
+            $this->journal->vente($document, JournalActivite::CREE, ['code' => $document->code, 'source' => JournalActivite::reference($source)]);
+            $this->journal->vente($source, JournalActivite::CONVERTI, ['vers' => JournalActivite::reference($document)]);
 
             return $document->fresh(['lignes', 'tiers', 'source']);
         });
@@ -558,14 +578,46 @@ class VenteService
                 'pos_session_id' => $data['pos_session_id'] ?? null,
             ]);
 
+            $this->journal->vente($document, JournalActivite::PAIEMENT, [
+                'paiement_id' => $paiement->id,
+                'montant' => number_format((float) $paiement->montant, 2, '.', ''),
+                'mode' => $paiement->mode,
+                'date_paiement' => substr((string) $paiement->date_paiement, 0, 10),
+            ]);
+
             if ($document->resteAPayer() <= 0.009) {
                 $document->update(['statut' => DocumentVente::STATUT_PAYE]);
+                $this->journal->vente($document, JournalActivite::PAYE);
             }
 
             event(new PaiementEnregistre($paiement, $document));
 
             return $paiement;
         });
+    }
+
+    /**
+     * La validation au journal de la pièce, et sa conséquence sur la pièce
+     * d'origine : un bon de livraison validé LIVRE sa commande, une facture
+     * validée FACTURE sa source (devis, commande ou bon de livraison).
+     */
+    private function journaliserValidation(DocumentVente $document): void
+    {
+        $this->journal->vente($document, JournalActivite::VALIDE, ['code' => $document->code]);
+
+        $action = match ($document->type) {
+            DocumentVente::TYPE_BON_LIVRAISON => JournalActivite::LIVRE,
+            DocumentVente::TYPE_FACTURE => JournalActivite::FACTURE,
+            default => null,
+        };
+
+        $source = $action !== null && $document->source_document_id !== null
+            ? DocumentVente::query()->find($document->source_document_id)
+            : null;
+
+        if ($source !== null) {
+            $this->journal->vente($source, $action, ['par' => JournalActivite::reference($document)]);
+        }
     }
 
     private function syncLignes(DocumentVente $document, array $lignes): void

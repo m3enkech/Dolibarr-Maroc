@@ -62,7 +62,7 @@ class VueEnsembleService
     /**
      * @return array{data: array<string, mixed>, capacites: array{ventes: bool, portail: bool}}
      */
-    public function pour(Tiers $tiers, User $user, string $periode, ?CarbonImmutable $maintenant = null): array
+    public function pour(Tiers $tiers, User $user, string $periode, ?CarbonImmutable $maintenant = null, bool $avecRevenus = true): array
     {
         $maintenant ??= CarbonImmutable::now();
 
@@ -111,7 +111,7 @@ class VueEnsembleService
             ];
         }
 
-        if ($client && $peutVentes) {
+        if ($client && $peutVentes && $avecRevenus) {
             $data['revenus'] = $this->revenus($tiers, $periode, $maintenant);
         }
 

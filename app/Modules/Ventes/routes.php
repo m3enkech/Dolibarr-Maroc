@@ -33,4 +33,10 @@ Route::prefix('ventes')->group(function () {
     // Le même document en HTML, pour la page d'impression du navigateur.
     Route::get('documents/{document}/impression', [VentesController::class, 'impression']);
     Route::get('documents/{document}/efacture', [VentesController::class, 'efacture']);
+
+    // Vue 360 de la pièce : disponibilité du stock par ligne, rentabilité,
+    // parcours et historique. Et l'historique seul, pour qui n'a besoin que
+    // du journal. La garde du module (`ventes`), aucune autre.
+    Route::get('documents/{document}/vue-360', [VentesController::class, 'vue360']);
+    Route::get('documents/{document}/historique', [VentesController::class, 'historique']);
 });

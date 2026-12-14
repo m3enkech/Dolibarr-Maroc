@@ -34,4 +34,8 @@ Route::delete('categories-produit/{categorie}', [CategoriesProduitController::cl
 Route::post('produits/{produit}/image', [ImageProduitController::class, 'store']);
 Route::delete('produits/{produit}/image', [ImageProduitController::class, 'destroy']);
 
+// Fiche produit « 360 » en lecture : une garde (`catalogue`), les blocs
+// stock, ventes et achats filtrés dans le service selon les droits.
+Route::get('produits/{produit}/vue-360', [ProduitsController::class, 'vue360']);
+
 Route::apiResource('produits', ProduitsController::class);

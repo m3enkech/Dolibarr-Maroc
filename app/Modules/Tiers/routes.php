@@ -26,6 +26,10 @@ Route::get('tiers/{tiers}/produits', [TiersController::class, 'produits']);
 // le tableau de bord. Jamais un second `permission:` ici.
 Route::get('tiers/{tiers}/vue-ensemble', [TiersController::class, 'vueEnsemble']);
 
+// Fiche client / fournisseur « 360 » : même règle, une garde (`tiers`), les
+// blocs ventes, achats, CRM et relances filtrés dans le service.
+Route::get('tiers/{tiers}/vue-360', [TiersController::class, 'vue360']);
+
 // Relevé de compte (écran et PDF) : la même garde, pour la même raison — ce
 // que doit un client se lit avec les tiers. Le compte FOURNISSEUR, qui dit ce
 // qu'on lui achète, exige en plus le droit achats, vérifié dans le contrôleur.

@@ -28,6 +28,7 @@ import Superadmin from '@/pages/superadmin/Superadmin';
 import CategoriesProduit from '@/pages/catalogue/CategoriesProduit';
 import Tarifs from '@/pages/catalogue/Tarifs';
 import ProduitForm from '@/pages/catalogue/ProduitForm';
+import Produit360 from '@/pages/catalogue/Produit360';
 import ProduitsList from '@/pages/catalogue/ProduitsList';
 import AchatDetail from '@/pages/achats/AchatDetail';
 import AchatForm from '@/pages/achats/AchatForm';
@@ -186,7 +187,8 @@ function App() {
                             <Route path="/catalogue/categories" element={<CategoriesProduit />} />
                             <Route path="/catalogue/tarifs" element={<Tarifs />} />
                             <Route path="/catalogue/nouveau" element={<ProduitForm key="nouveau" />} />
-                            <Route path="/catalogue/:id" element={<ProduitForm />} />
+                            <Route path="/catalogue/:id" element={<Produit360 />} />
+                            <Route path="/catalogue/:id/modifier" element={<ProduitForm />} />
                             <Route path="/ventes" element={<VentesList />} />
                             <Route path="/ventes/nouveau" element={<VenteFormNouveau />} />
                             <Route path="/ventes/:id" element={<VenteDetail />} />

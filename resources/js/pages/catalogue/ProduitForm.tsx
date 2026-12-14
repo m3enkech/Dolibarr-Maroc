@@ -233,6 +233,7 @@ export default function ProduitForm() {
             // article, gardée une minute) : un article créé ou renommé doit y
             // paraître tout de suite, même dans une liste déjà ouverte.
             queryClient.invalidateQueries({ queryKey: ['selecteur-produit'] });
+            queryClient.invalidateQueries({ queryKey: ['produit-360'] });
             queryClient.invalidateQueries({ queryKey: ['selecteur-produit-fiche'] });
             // Un stock initial a bougé les niveaux, l'historique, le suivi — et
             // peut-être créé le dépôt principal d'une entreprise qui n'en avait pas.
@@ -251,14 +252,14 @@ export default function ProduitForm() {
                 try {
                     await api.post(`/produits/${cree.id}/image`, donnees);
                 } catch (err) {
-                    navigate(`/catalogue/${cree.id}`, {
+                    navigate(`/catalogue/${cree.id}/modifier`, {
                         state: { erreurImage: erreurImage(err, t("L'image n'a pas pu être enregistrée.")) },
                     });
                     return;
                 }
                 queryClient.invalidateQueries({ queryKey: ['produits'] });
             }
-            navigate('/catalogue');
+            navigate(isEdit ? `/catalogue/${id}` : '/catalogue');
         },
         onError: (err: any) => {
             const erreurs: Record<string, string[]> = err?.response?.data?.errors ?? {};
@@ -344,8 +345,8 @@ export default function ProduitForm() {
     return (
         <div className="max-w-3xl space-y-4">
             <div>
-                <Link to="/catalogue" className="text-sm text-emerald-600 hover:underline">
-                    {t('← Retour au catalogue')}
+                <Link to={isEdit ? `/catalogue/${id}` : '/catalogue'} className="text-sm text-emerald-600 hover:underline">
+                    {isEdit ? t('← Retour à la fiche') : t('← Retour au catalogue')}
                 </Link>
                 <h1 className="mt-2 text-xl font-semibold text-slate-900">
                     {isEdit ? `Modifier ${existing?.name ?? ''}` : 'Nouveau produit ou service'}
@@ -792,7 +793,7 @@ export default function ProduitForm() {
                         {mutation.isPending ? 'Enregistrement…' : 'Enregistrer'}
                     </button>
                     <Link
-                        to="/catalogue"
+                        to={isEdit ? `/catalogue/${id}` : '/catalogue'}
                         className="rounded-md border border-slate-300 px-4 py-2 text-sm text-slate-600 transition hover:bg-slate-50"
                     >
                         {t('Annuler')}

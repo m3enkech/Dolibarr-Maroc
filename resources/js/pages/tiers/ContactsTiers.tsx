@@ -47,6 +47,7 @@ export default function ContactsTiers({ tiersId }: { tiersId: number }) {
         qc.invalidateQueries({ queryKey: ['tiers-synthese', String(tiersId)] });
         // Le contact principal de la vue d'ensemble vient de son propre appel.
         qc.invalidateQueries({ queryKey: ['tiers-vue-ensemble', tiersId] });
+        qc.invalidateQueries({ queryKey: ['tiers-vue-360', tiersId] });
         setFormulaire(null);
         setEditionId(null);
     };

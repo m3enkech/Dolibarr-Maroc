@@ -2,6 +2,7 @@
 
 namespace App\Modules\Communications\Services;
 
+use App\Core\Activite\JournalActivite;
 use App\Core\Format\NumeroWhatsApp;
 use App\Models\User;
 use App\Modules\Communications\Models\Communication;
@@ -26,6 +27,8 @@ class JournalEnvois
     /** Au-delà, la fiche d'un document deviendrait illisible ; personne n'en est là. */
     private const LIMITE_LISTE = 100;
 
+    public function __construct(private JournalActivite $journal) {}
+
     public function enregistrer(
         string $type,
         DocumentVente $document,
@@ -38,7 +41,7 @@ class JournalEnvois
         ?int $relanceId = null,
         ?string $cle = null,
     ): Communication {
-        return Communication::create([
+        $communication = Communication::create([
             'canal' => Communication::CANAL_WHATSAPP,
             'type' => $type,
             'document_vente_id' => $document->id,
@@ -53,6 +56,16 @@ class JournalEnvois
             'message' => $message,
             'cle' => $cle,
         ]);
+
+        // Au journal de la pièce : le message, lui, reste dans `communications`.
+        $this->journal->vente($document, JournalActivite::ENVOI_WHATSAPP, [
+            'communication_id' => $communication->id,
+            'type' => $type,
+            'niveau' => $niveau,
+            'destinataire' => $numero?->numero,
+        ]);
+
+        return $communication;
     }
 
     /**

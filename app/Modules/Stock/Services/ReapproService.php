@@ -5,6 +5,7 @@ namespace App\Modules\Stock\Services;
 use App\Modules\Achats\Models\DocumentAchatLigne;
 use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Stock\Models\MouvementStock;
+use App\Modules\Tiers\Models\Tiers;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -101,29 +102,51 @@ class ReapproService
      */
     private function dernierAchatParProduit(array $produitIds): array
     {
-        return DocumentAchatLigne::query()
-            ->whereIn('produit_id', $produitIds)
+        // Le plus récent l'emporte : un fournisseur qu'on a quitté il y a
+        // deux ans ne doit pas ressortir parce qu'on lui a beaucoup acheté.
+        // Lu en SQL — la dernière validation par article, puis les seules
+        // lignes depuis la plus ancienne de ces dates — plutôt qu'en
+        // hydratant tout l'historique d'achat : ce calcul tourne aussi sur le
+        // tableau de bord, à chaque ouverture. La jointure ne sert qu'à LIRE
+        // la pièce ; l'entreprise est filtrée par `whereHas`, sur le modèle.
+        $dernieres = DocumentAchatLigne::query()
+            ->join('documents_achat as da', 'da.id', '=', 'document_achat_lignes.document_achat_id')
+            ->whereIn('document_achat_lignes.produit_id', $produitIds)
             ->whereHas('document', fn ($q) => $q->whereNotNull('validated_at'))
-            ->with(['document:id,tiers_id,validated_at', 'document.tiers:id,name'])
-            ->orderByDesc('id')
-            ->get(['id', 'document_achat_id', 'produit_id', 'prix_unitaire'])
-            // Le plus récent l'emporte : un fournisseur qu'on a quitté il y a
-            // deux ans ne doit pas ressortir parce qu'on lui a beaucoup acheté.
-            ->groupBy('produit_id')
-            ->map(function (Collection $lignes) {
-                $recente = $lignes
-                    ->sortByDesc(fn (DocumentAchatLigne $l) => $l->document?->validated_at)
-                    ->first();
+            ->toBase()
+            ->selectRaw('document_achat_lignes.produit_id, MAX(da.validated_at) AS derniere')
+            ->groupBy('document_achat_lignes.produit_id')
+            ->pluck('derniere', 'produit_id');
 
-                return [
-                    'fournisseur_id' => $recente->document?->tiers_id,
-                    'fournisseur_nom' => $recente->document?->tiers?->name,
-                    'dernier_prix_achat' => $recente->prix_unitaire !== null
-                        ? (float) $recente->prix_unitaire
-                        : null,
-                ];
-            })
-            ->all();
+        if ($dernieres->isEmpty()) {
+            return [];
+        }
+
+        $lignes = DocumentAchatLigne::query()
+            ->join('documents_achat as da', 'da.id', '=', 'document_achat_lignes.document_achat_id')
+            ->whereIn('document_achat_lignes.produit_id', $dernieres->keys()->all())
+            ->whereHas('document', fn ($q) => $q->where('validated_at', '>=', $dernieres->min()))
+            ->toBase()
+            ->select(['document_achat_lignes.id', 'document_achat_lignes.produit_id', 'document_achat_lignes.prix_unitaire', 'da.tiers_id', 'da.validated_at'])
+            // À validation égale, la ligne la plus récente.
+            ->orderByDesc('document_achat_lignes.id')
+            ->get();
+
+        $retenues = [];
+        foreach ($lignes as $l) {
+            $id = (int) $l->produit_id;
+            if (! isset($retenues[$id]) && (string) $l->validated_at === (string) $dernieres[$l->produit_id]) {
+                $retenues[$id] = $l;
+            }
+        }
+
+        $noms = Tiers::query()->whereIn('id', array_map(fn ($l) => $l->tiers_id, $retenues))->pluck('name', 'id');
+
+        return array_map(fn ($l) => [
+            'fournisseur_id' => $l->tiers_id !== null ? (int) $l->tiers_id : null,
+            'fournisseur_nom' => $noms[$l->tiers_id] ?? null,
+            'dernier_prix_achat' => $l->prix_unitaire !== null ? (float) $l->prix_unitaire : null,
+        ], $retenues);
     }
 
     /**

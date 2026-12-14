@@ -11,6 +11,7 @@ use App\Modules\Catalogue\Services\ImageProduitService;
 use App\Modules\Catalogue\Services\ProduitService;
 use App\Modules\Catalogue\Services\TarifApplique;
 use App\Modules\Catalogue\Services\TarifService;
+use App\Modules\Catalogue\Services\Vue360ProduitService;
 use App\Modules\Tiers\Models\Tiers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -117,6 +118,12 @@ class ProduitsController extends Controller
     public function store(StoreProduitRequest $request): ProduitResource
     {
         return new ProduitResource($this->service->create($request->validated()));
+    }
+
+    /** La fiche produit « 360 », en lecture : chaque bloc sous son droit. */
+    public function vue360(Request $request, Produit $produit, Vue360ProduitService $service): JsonResponse
+    {
+        return response()->json($service->pour($produit, $request->user()));
     }
 
     public function show(Produit $produit): ProduitResource

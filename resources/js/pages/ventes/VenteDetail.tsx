@@ -16,6 +16,8 @@ import MiniatureProduit from '@/components/MiniatureProduit';
 import ApercuPdf, { versionPiece } from '@/components/ApercuPdf';
 import OngletsFiche, { PanneauOnglet, useOngletUrl } from '@/components/OngletsFiche';
 import { dateFr } from '@/pages/tresorerie/commun';
+import HistoriquePiece, { type EntreeHistorique } from '@/components/HistoriquePiece';
+import { pourcentage, quantite } from '@/components/Vue360';
 import { CHAMP, EntetePanneau, LIBELLE, useErreursFormulaire } from '@/lib/useErreursFormulaire';
 import type { DocumentStatut, DocumentType, DocumentVente } from '@/types';
 
@@ -71,6 +73,42 @@ interface FicheVente {
     montant_en_lettres: string;
 }
 
+/** GET /ventes/documents/{id}/vue-360 : ce que la fiche ajoute à la pièce. */
+interface Vue360Vente {
+    entrepot: { id: number; code: string; name: string } | null;
+    lignes: {
+        ligne_id: number;
+        produit: { id: number; code: string; name: string; type: string; unit: string | null; image_mini_url: string | null } | null;
+        disponibilite: {
+            entrepot_id: number | null;
+            besoin: string | null;
+            disponible: string | null;
+            manque: string | null;
+            statut: 'disponible' | 'manque' | 'non_suivi' | 'deja_sortie' | 'sans_besoin';
+        };
+        // Coût et marge : seulement avec le droit achats (`capacites.couts`).
+        cout_unitaire?: string | null;
+        marge?: string | null;
+    }[];
+    rentabilite?: {
+        ht: string;
+        cout: string | null;
+        marge: string | null;
+        taux: number | null;
+        calculable: boolean;
+        ht_couvert: string;
+        cout_couvert: string;
+        marge_partielle: string;
+        taux_partiel: number | null;
+        couverture_pct: number | null;
+        lignes_sans_cout: number;
+        brut_ht: string;
+        remise_accordee: string;
+    };
+    parcours: { etape: string; etat: 'fait' | 'partiel' | 'saute' | 'refuse' | 'a_faire'; date: string | null }[];
+    historique: EntreeHistorique[];
+}
+
 const ONGLETS = ['detail', 'apercu'] as const;
 type OngletFiche = (typeof ONGLETS)[number];
 
@@ -112,11 +150,56 @@ function delaiDe(doc: DocumentVente): { libelle: string; date: string; etat: str
 /* Parcours de la pièce                                                     */
 /* ------------------------------------------------------------------------ */
 
-type EtatEtape = 'fait' | 'encours' | 'afaire' | 'saute';
+type EtatEtape = 'fait' | 'encours' | 'afaire' | 'saute' | 'refuse';
 
 interface Etape {
     libelle: string;
     etat: EtatEtape;
+    /** Instant ISO où l'étape a été franchie, quand le serveur le sait. */
+    date?: string | null;
+}
+
+/** Le parcours CALCULÉ par le serveur (vue 360), avec les dates. */
+const LIBELLES_ETAPE: Record<string, [string, string]> = {
+    brouillon: ['Brouillon', 'Brouillon'],
+    valide: ['Validé', 'Validé'],
+    envoye: ['Envoyé', 'Envoyé'],
+    accepte: ['Accepté', 'Accepté'],
+    commande: ['Commandé', 'Commandé en partie'],
+    livre: ['Livré', 'Livré en partie'],
+    facture: ['Facturé', 'Facturé en partie'],
+    paye: ['Payé', 'Payé en partie'],
+};
+
+/** Une commande et une facture s'accordent au féminin ; l'argent d'un avoir sort : il est remboursé. */
+const LIBELLES_FEMININ: Record<string, [string, string]> = {
+    valide: ['Validée', 'Validée'],
+    envoye: ['Envoyée', 'Envoyée'],
+    livre: ['Livrée', 'Livrée en partie'],
+    facture: ['Facturée', 'Facturée en partie'],
+    paye: ['Payée', 'Payée en partie'],
+};
+
+function libellesEtape(etape: string, type: DocumentType): [string, string] {
+    if (type === 'avoir' && etape === 'paye') return ['Remboursé', 'Remboursé en partie'];
+    if ((type === 'commande' || type === 'facture') && LIBELLES_FEMININ[etape]) return LIBELLES_FEMININ[etape];
+
+    return LIBELLES_ETAPE[etape] ?? [etape, etape];
+}
+
+function parcoursServeur(parcours: Vue360Vente['parcours'], doc: DocumentVente): Etape[] {
+    // Le serveur ne marque « payé » qu'une facture soldée : un acompte se lit
+    // sur la pièce elle-même (« Payé en partie »), comme avant la vue 360.
+    const acompte = ['facture', 'avoir'].includes(doc.type) && doc.statut !== 'paye' && parseFloat(doc.montant_paye ?? '0') > 0.009;
+
+    return parcours.map((brut) => {
+        const p = brut.etape === 'paye' && brut.etat === 'a_faire' && acompte ? { ...brut, etat: 'partiel' as const } : brut;
+        const [simple, partiel] = libellesEtape(p.etape, doc.type);
+        const etat: EtatEtape =
+            p.etat === 'fait' ? 'fait' : p.etat === 'partiel' ? 'encours' : p.etat === 'saute' ? 'saute' : p.etat === 'refuse' ? 'refuse' : 'afaire';
+
+        return { libelle: p.etat === 'refuse' ? 'Refusé' : p.etat === 'partiel' ? partiel : simple, etat, date: p.date };
+    });
 }
 
 /**
@@ -204,7 +287,7 @@ function parcoursDe(doc: DocumentVente, aval: PieceLiee[]): Etape[] {
  * l'étape actuelle en gras, désignée par `aria-current="step"`.
  */
 function Parcours({ etapes }: { etapes: Etape[] }) {
-    const actuelle = etapes.reduce((dernier, e, i) => (e.etat === 'fait' || e.etat === 'encours' ? i : dernier), 0);
+    const actuelle = etapes.reduce((dernier, e, i) => (e.etat === 'fait' || e.etat === 'encours' || e.etat === 'refuse' ? i : dernier), 0);
 
     return (
         <ol aria-label="Parcours de la pièce" className="flex flex-wrap items-center gap-x-1 gap-y-2 text-sm">
@@ -224,23 +307,30 @@ function Parcours({ etapes }: { etapes: Etape[] }) {
                         className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[0.6875rem] font-semibold ${
                             etape.etat === 'fait'
                                 ? 'border-emerald-600 bg-emerald-600 text-white'
-                                : etape.etat === 'encours'
+                                : etape.etat === 'refuse'
+                                  ? 'border-red-600 bg-red-600 text-white'
+                                  : etape.etat === 'encours'
                                   ? 'border-amber-500 bg-amber-50 text-amber-700'
                                   : etape.etat === 'saute'
                                     ? 'border-dashed border-slate-300 bg-white text-slate-400'
                                     : 'border-slate-300 bg-white text-slate-400'
                         }`}
                     >
-                        {etape.etat === 'fait' ? '✓' : etape.etat === 'encours' ? '◐' : etape.etat === 'saute' ? '–' : i + 1}
+                        {etape.etat === 'fait' ? '✓' : etape.etat === 'refuse' ? '✕' : etape.etat === 'encours' ? '◐' : etape.etat === 'saute' ? '–' : i + 1}
                     </span>
                     <span
                         className={`${i === actuelle ? 'font-semibold text-slate-900 underline decoration-2 underline-offset-4' : etape.etat === 'afaire' ? 'text-slate-400' : etape.etat === 'saute' ? 'text-slate-400 line-through' : 'text-slate-600'}`}
                     >
                         {etape.libelle}
+                        {etape.date && (
+                            <span className="ms-1 text-xs font-normal text-slate-400 no-underline">{instantFr(etape.date)}</span>
+                        )}
                     </span>
                     <span className="sr-only">
                         {etape.etat === 'fait'
                             ? ' (franchie)'
+                            : etape.etat === 'refuse'
+                              ? ' (refusée)'
                             : etape.etat === 'encours'
                               ? ' (en cours)'
                               : etape.etat === 'saute'
@@ -285,6 +375,17 @@ export default function VenteDetail() {
     });
     const doc = data?.data;
     const fiche = data?.fiche;
+
+    // Disponibilité par ligne, rentabilité, parcours daté, journal : un appel
+    // à part, sous le même préfixe de clé — les invalidations de la pièce
+    // (['vente-detail', id]) le rafraîchissent aussi. En échec, la fiche
+    // reste entière ; seuls ces blocs le disent.
+    const vue360 = useQuery({
+        queryKey: ['vente-detail', id, 'vue-360'],
+        queryFn: async () => (await api.get<{ data: Vue360Vente }>(`/ventes/documents/${id}/vue-360`)).data.data,
+    });
+    const v360 = vue360.data;
+    const parLigne = new Map(v360?.lignes.map((l) => [l.ligne_id, l]) ?? []);
 
     // Banque ou caisse du règlement. Un avoir se REMBOURSE : c'est une sortie,
     // et un chèque émis peut alors partir d'une banque choisie (un chèque
@@ -604,7 +705,9 @@ export default function VenteDetail() {
     );
 
     const delai = delaiDe(doc);
-    const etapes = parcoursDe(doc, fiche.chaine.aval);
+    // Le parcours du serveur (daté) dès qu'il est là ; d'ici là, celui que
+    // l'écran déduit de la pièce, pour que l'en-tête ne saute pas.
+    const etapes = v360 ? parcoursServeur(v360.parcours, doc) : parcoursDe(doc, fiche.chaine.aval);
     const estCommande = doc.type === 'commande';
     const remise = parseFloat(fiche.remise_totale) > 0.004;
     const regleLibelle = doc.type === 'avoir' ? 'Remboursé' : 'Réglé';
@@ -616,7 +719,7 @@ export default function VenteDetail() {
     const btnPlus = `${btn} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
     return (
-        <div className="max-w-6xl space-y-4">
+        <div className="max-w-7xl space-y-4">
             <Link to={`/ventes?type=${doc.type}`} className="text-sm text-emerald-600 hover:underline">
                 ← Retour aux {TYPE_LABELS_PLURAL[doc.type].toLowerCase()}
             </Link>
@@ -642,6 +745,25 @@ export default function VenteDetail() {
                         )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        {/* Imprimer et WhatsApp à portée de main (aussi dans « Plus »). */}
+                        <Link to={`/ventes/${doc.id}/impression`} className={btnPlus}>
+                            Imprimer
+                        </Link>
+                        {(peutWhatsApp || peutRelancer) && (
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setWhatsapp(
+                                        peutRelancer
+                                            ? { type: 'relance', documentId: doc.id, code: doc.code }
+                                            : { type: doc.type as 'facture' | 'devis', documentId: doc.id, code: doc.code },
+                                    )
+                                }
+                                className={btnPlus}
+                            >
+                                {peutRelancer ? 'Relancer (WhatsApp)' : 'WhatsApp'}
+                            </button>
+                        )}
                         {principale && (
                             <button
                                 type="button"
@@ -696,16 +818,34 @@ export default function VenteDetail() {
             />
 
             <PanneauOnglet idBase={idBase} valeur="detail" courant={onglet}>
-                <div className="space-y-4">
-                    <div className="grid gap-4 md:grid-cols-2">
+                {/* Au bureau : la pièce à gauche, son contexte à droite (client,
+                    chaîne, rentabilité, journal) — selon la largeur du PANNEAU
+                    (requête de conteneur), pas de la fenêtre : la barre latérale
+                    en prend déjà 16,5 rem. Sous 64 rem de panneau, une colonne,
+                    client et documents liés en tête, comme avant. */}
+                <div className="@container">
+                <div className="grid gap-4 @5xl:grid-cols-[minmax(0,1fr)_20rem]">
+                <div className="min-w-0 space-y-4">
+                    <div className="space-y-4 @5xl:hidden">
                         <EncadreClient client={fiche.client} />
-                        <DocumentsLies doc={doc} fiche={fiche} />
+                        <DocumentsLies doc={doc} fiche={fiche} parcours={v360?.parcours} />
                     </div>
 
                     <section aria-labelledby={`${idBase}-lignes`} className="rounded-xl bg-white shadow-sm">
                         <h2 id={`${idBase}-lignes`} className="px-4 pt-4 font-medium text-slate-900">
                             Lignes <span className="text-sm font-normal text-slate-500">({doc.lignes?.length ?? 0})</span>
                         </h2>
+                        {v360?.entrepot && (
+                            <p className="px-4 text-xs text-slate-500">Stock lu au dépôt {v360.entrepot.name}.</p>
+                        )}
+                        {vue360.isError && !v360 && (
+                            <p className="px-4 text-xs text-amber-800">
+                                Disponibilité du stock indisponible.
+                                <button type="button" onClick={() => vue360.refetch()} className="ms-2 font-medium text-amber-900 underline">
+                                    Réessayer
+                                </button>
+                            </p>
+                        )}
 
                         {/* Téléphone : une carte par ligne, rien ne défile de côté. */}
                         <ul className="divide-y divide-slate-100 md:hidden">
@@ -714,7 +854,13 @@ export default function VenteDetail() {
                                     <MiniatureProduit url={ligne.produit?.image_mini_url} nom={ligne.designation} taille={40} decorative />
                                     <div className="min-w-0 flex-1 space-y-1 text-sm">
                                         <p dir="auto" className="break-words font-medium text-slate-900">
-                                            {ligne.designation}
+                                            {ligne.produit ? (
+                                                <Link to={`/catalogue/${ligne.produit.id}`} className="hover:text-emerald-700 hover:underline">
+                                                    {ligne.designation}
+                                                </Link>
+                                            ) : (
+                                                ligne.designation
+                                            )}
                                         </p>
                                         {ligne.produit && <p className="font-mono text-xs text-slate-500">{ligne.produit.code}</p>}
                                         <p className="text-slate-600 tabular-nums">
@@ -722,6 +868,7 @@ export default function VenteDetail() {
                                             {parseFloat(ligne.remise_percent) > 0 && ` − ${parseFloat(ligne.remise_percent)} %`}
                                             {` · TVA ${formatTva(ligne.tva_rate)}`}
                                         </p>
+                                        <Disponibilite ligne={parLigne.get(ligne.id)} charge={vue360.isPending} indisponible={vue360.isError && !v360} depot={v360?.entrepot?.name} carte />
                                         {estCommande && (
                                             <p className="text-xs text-slate-500 tabular-nums">
                                                 Livré {parseFloat(ligne.quantite_livree ?? '0')} · Reste à livrer{' '}
@@ -745,12 +892,14 @@ export default function VenteDetail() {
                             <table className="mt-3 w-full text-start text-sm">
                                 <thead className="border-y border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                                     <tr>
-                                        <th scope="col" className="px-4 py-3 text-start">
+                                        <th scope="col" className="ps-4 pe-1 py-3 text-start">
                                             <span className="sr-only">Image</span>
                                         </th>
-                                        <th scope="col" className="px-2 py-3 text-start">Réf.</th>
-                                        <th scope="col" className="px-2 py-3 text-start">Désignation</th>
+                                        <th scope="col" className="px-2 py-3 text-start">Désignation · réf.</th>
                                         <th scope="col" className="px-2 py-3 text-end">Qté</th>
+                                        <th scope="col" className="px-2 py-3 text-start">
+                                            Stock{v360?.entrepot ? <span className="sr-only"> ({v360.entrepot.name})</span> : null}
+                                        </th>
                                         {estCommande && (
                                             <>
                                                 <th scope="col" className="px-2 py-3 text-end">Livré</th>
@@ -769,12 +918,25 @@ export default function VenteDetail() {
 
                                         return (
                                             <tr key={ligne.id}>
-                                                <td className="w-12 px-4 py-2">
+                                                <td className="w-12 ps-4 pe-1 py-2">
                                                     <MiniatureProduit url={ligne.produit?.image_mini_url} nom={ligne.designation} taille={32} decorative />
                                                 </td>
-                                                <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-slate-500">{ligne.produit?.code ?? '—'}</td>
-                                                <td dir="auto" className="px-2 py-2 text-slate-900">{ligne.designation}</td>
+                                                <td dir="auto" className="px-2 py-2 text-slate-900">
+                                                    {ligne.produit ? (
+                                                        <Link to={`/catalogue/${ligne.produit.id}`} className="hover:text-emerald-700 hover:underline">
+                                                            {ligne.designation}
+                                                        </Link>
+                                                    ) : (
+                                                        ligne.designation
+                                                    )}
+                                                    {ligne.produit && (
+                                                        <span className="block font-mono text-xs text-slate-500">{ligne.produit.code}</span>
+                                                    )}
+                                                </td>
                                                 <td className="px-2 py-2 text-end tabular-nums text-slate-600">{parseFloat(ligne.quantite)}</td>
+                                                <td className="px-2 py-2">
+                                                    <Disponibilite ligne={parLigne.get(ligne.id)} charge={vue360.isPending} indisponible={vue360.isError && !v360} />
+                                                </td>
                                                 {estCommande && (
                                                     <>
                                                         <td className="px-2 py-2 text-end tabular-nums text-slate-600">
@@ -789,7 +951,7 @@ export default function VenteDetail() {
                                                 <td className="px-2 py-2 text-end tabular-nums text-slate-600">
                                                     {parseFloat(ligne.remise_percent) > 0 ? `${parseFloat(ligne.remise_percent)} %` : '—'}
                                                 </td>
-                                                <td className="px-2 py-2 text-end tabular-nums text-slate-600">{formatTva(ligne.tva_rate)}</td>
+                                                <td className="whitespace-nowrap px-2 py-2 text-end tabular-nums text-slate-600">{formatTva(ligne.tva_rate)}</td>
                                                 <td className="whitespace-nowrap px-4 py-2 text-end font-medium tabular-nums text-slate-900">
                                                     {formatMAD(ligne.montant_ht)}
                                                 </td>
@@ -990,6 +1152,40 @@ export default function VenteDetail() {
                         </section>
                     )}
                 </div>
+
+                <aside aria-label="Contexte de la pièce" className="min-w-0 space-y-4">
+                    {/* En deux colonnes seulement : en une, ces deux blocs
+                        sont déjà affichés AVANT les lignes. */}
+                    <div className="hidden space-y-4 @5xl:block">
+                        <EncadreClient client={fiche.client} />
+                        <DocumentsLies doc={doc} fiche={fiche} parcours={v360?.parcours} />
+                    </div>
+                    {vue360.isError && !v360 ? (
+                        <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                            Rentabilité et historique indisponibles.
+                            <button type="button" onClick={() => vue360.refetch()} className="ms-2 font-medium text-amber-900 underline">
+                                Réessayer
+                            </button>
+                        </p>
+                    ) : !v360 ? (
+                        <p role="status" className="rounded-xl bg-white p-4 text-sm text-slate-400 shadow-sm">
+                            Chargement de la rentabilité et de l’historique…
+                        </p>
+                    ) : (
+                        <>
+                            {/* Sans le droit achats, le serveur ne rend ni coût ni marge. */}
+                            {v360.rentabilite && <Rentabilite r={v360.rentabilite} />}
+                            <section aria-labelledby={`${idBase}-historique`} className="rounded-xl bg-white p-4 shadow-sm sm:p-5">
+                                <h2 id={`${idBase}-historique`} className="mb-3 font-medium text-slate-900">
+                                    Historique
+                                </h2>
+                                <HistoriquePiece entrees={v360.historique} famille="vente" typePiece={doc.type} />
+                            </section>
+                        </>
+                    )}
+                </aside>
+                </div>
+                </div>
             </PanneauOnglet>
 
             <PanneauOnglet idBase={idBase} valeur="apercu" courant={onglet}>
@@ -1008,8 +1204,127 @@ export default function VenteDetail() {
 
             {livraisonOpen && <LivraisonPartielle doc={doc} onFermer={() => setLivraisonOpen(false)} />}
 
-            {whatsapp && <PanneauWhatsApp cible={whatsapp} traduire={false} onFermer={() => setWhatsapp(null)} />}
+            {whatsapp && (
+                <PanneauWhatsApp
+                    cible={whatsapp}
+                    traduire={false}
+                    onFermer={() => {
+                        setWhatsapp(null);
+                        // Un envoi fait avancer le parcours (« Envoyée ») et
+                        // s’inscrit à l’historique : la vue 360 est relue.
+                        queryClient.invalidateQueries({ queryKey: ['vente-detail', id] });
+                    }}
+                />
+            )}
         </div>
+    );
+}
+
+/**
+ * La disponibilité d'une ligne au dépôt de la pièce : un texte ET une couleur
+ * (« Disponible 12 », « ⚠ Manque 3 ») — jamais la couleur seule.
+ */
+function Disponibilite({
+    ligne,
+    charge,
+    indisponible = false,
+    depot,
+    carte = false,
+}: {
+    ligne?: Vue360Vente['lignes'][number];
+    charge: boolean;
+    /** La vue 360 a échoué : « — » dit « inconnu », pas un chargement sans fin. */
+    indisponible?: boolean;
+    depot?: string;
+    /** Dans une carte (téléphone), rien plutôt qu'un tiret seul sur sa ligne. */
+    carte?: boolean;
+}) {
+    if (charge) return carte ? null : <span className="text-xs text-slate-400">…</span>;
+    if (indisponible) {
+        return carte ? (
+            <span className="text-xs text-slate-500">Stock indisponible</span>
+        ) : (
+            <span className="text-xs text-slate-400">
+                —<span className="sr-only">stock indisponible</span>
+            </span>
+        );
+    }
+    if (!ligne || (carte && ligne.disponibilite.statut === 'sans_besoin')) return carte ? null : <span className="text-xs text-slate-400">—</span>;
+    const d = ligne.disponibilite;
+    const ou = depot ? ` au dépôt ${depot}` : '';
+
+    switch (d.statut) {
+        case 'disponible':
+            return (
+                <span className="inline-block whitespace-nowrap rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-medium text-emerald-800">
+                    Disponible {quantite(d.disponible)}
+                    {ou && <span className="sr-only">{ou}</span>}
+                </span>
+            );
+        case 'manque':
+            return (
+                <span className="inline-block whitespace-nowrap rounded bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-800">
+                    <span aria-hidden="true">⚠ </span>Manque {quantite(d.manque)}
+                    <span className="font-normal"> (dispo {quantite(d.disponible)})</span>
+                    {ou && <span className="sr-only">{ou}</span>}
+                </span>
+            );
+        case 'deja_sortie':
+            return <span className="text-xs text-slate-500">Sorti du stock</span>;
+        case 'non_suivi':
+            return <span className="text-xs text-slate-400">Non stocké</span>;
+        default:
+            return <span className="text-xs text-slate-400">—</span>;
+    }
+}
+
+/**
+ * Ce que la pièce rapporte : coût d'achat estimé (coût moyen pondéré), marge
+ * brute, remise accordée. Une seule ligne sans coût connu rend la marge
+ * « non calculable » — on montre alors la marge des lignes connues, nommée
+ * comme telle, plutôt qu'un chiffre faux.
+ */
+function Rentabilite({ r }: { r: NonNullable<Vue360Vente['rentabilite']> }) {
+    const idTitre = useId();
+    const remise = parseFloat(r.remise_accordee);
+    const brut = parseFloat(r.brut_ht);
+    const marge = r.marge !== null ? parseFloat(r.marge) : null;
+
+    return (
+        <section aria-labelledby={idTitre} className="rounded-xl bg-white p-4 shadow-sm sm:p-5">
+            <h2 id={idTitre} className="mb-3 font-medium text-slate-900">
+                Rentabilité
+            </h2>
+            <dl className="space-y-1 text-sm">
+                <Total terme="Total HT">{formatMAD(r.ht)}</Total>
+                <Total terme="Coût d’achat estimé">{r.cout === null ? 'non calculable' : formatMAD(r.cout)}</Total>
+                <Total terme="Marge brute" fort>
+                    {marge === null ? (
+                        'non calculable'
+                    ) : (
+                        <span className={marge < 0 ? 'text-red-700' : 'text-emerald-700'}>
+                            {formatMAD(r.marge)}
+                            {r.taux !== null && <span className="ms-1 text-sm font-medium">({pourcentage(r.taux)})</span>}
+                        </span>
+                    )}
+                </Total>
+                {remise > 0.004 && (
+                    <Total terme="Remise accordée">
+                        − {formatMAD(r.remise_accordee)}
+                        {brut > 0 && <span className="ms-1 text-xs">({pourcentage((remise / brut) * 100)})</span>}
+                    </Total>
+                )}
+            </dl>
+            {!r.calculable && r.lignes_sans_cout > 0 && (
+                <p className="mt-3 text-xs text-amber-800">
+                    {r.lignes_sans_cout} ligne{r.lignes_sans_cout > 1 ? 's' : ''} sans coût d’achat connu.
+                    {parseFloat(r.ht_couvert) > 0 && (
+                        <> Sur les autres lignes ({formatMAD(r.ht_couvert)} HT) : marge {formatMAD(r.marge_partielle)}.</>
+                    )}
+                </p>
+            )}
+            <p className="mt-2 text-xs text-slate-400">Coût au coût moyen pondéré des achats de chaque article.</p>
+        </section>
     );
 }
 
@@ -1112,10 +1427,32 @@ function EncadreClient({ client }: { client: FicheVente['client'] }) {
  * La chaîne de la pièce — d'où elle vient (devis › commande › BL), ce qui en
  * a été tiré (BL, facture, avoir) — et l'opportunité CRM d'origine.
  */
-function DocumentsLies({ doc, fiche }: { doc: DocumentVente; fiche: FicheVente }) {
+function DocumentsLies({ doc, fiche, parcours }: { doc: DocumentVente; fiche: FicheVente; parcours?: Vue360Vente['parcours'] }) {
     const idTitre = useId();
     const { amont, aval } = fiche.chaine;
     const vide = amont.length === 0 && aval.length === 0;
+    // Les étapes de la chaîne qui restent À CRÉER après cette pièce (devis ›
+    // commande › BL › facture), dites comme telles plutôt que tues — mais
+    // jamais une étape SAUTÉE : un devis facturé directement n'appelle ni
+    // commande ni BL, une commande facturée a déjà sorti son stock.
+    const SUITE: Partial<Record<DocumentType, DocumentType[]>> = {
+        devis: ['commande', 'bon_livraison', 'facture'],
+        commande: ['bon_livraison', 'facture'],
+        bon_livraison: ['facture'],
+    };
+    const ETAPE_DU_TYPE: Partial<Record<DocumentType, string>> = { commande: 'commande', bon_livraison: 'livre', facture: 'facture' };
+    const RANG: Partial<Record<DocumentType, number>> = { devis: 0, commande: 1, bon_livraison: 2, facture: 3 };
+    const presents = new Set([...amont, ...aval].map((p) => p.type));
+    // Sans le parcours du serveur (en chargement), au moins rien d'antérieur
+    // à la pièce la plus avancée de la chaîne.
+    const rangMax = Math.max(-1, ...aval.filter((p) => p.statut !== 'brouillon').map((p) => RANG[p.type] ?? -1));
+    const etatDe = (type: DocumentType) => parcours?.find((e) => e.etape === ETAPE_DU_TYPE[type])?.etat;
+    const aCreer =
+        doc.statut === 'refuse' || doc.statut === 'brouillon'
+            ? []
+            : (SUITE[doc.type] ?? []).filter(
+                  (type) => !presents.has(type) && (parcours ? etatDe(type) === 'a_faire' : (RANG[type] ?? 0) > rangMax),
+              );
 
     const ligne = (p: PieceLiee, retrait = 0) => (
         <li key={p.id} style={{ paddingInlineStart: `${retrait}rem` }} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
@@ -1155,6 +1492,16 @@ function DocumentsLies({ doc, fiche }: { doc: DocumentVente; fiche: FicheVente }
                     </li>
                     {aval.map((p) => ligne(p, Math.min(p.niveau ?? 1, 4) * 0.75))}
                 </ol>
+            )}
+            {aCreer.length > 0 && (
+                <ul className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-sm text-slate-400">
+                    {aCreer.map((type) => (
+                        <li key={type} className="flex justify-between gap-3">
+                            <span>{TYPE_LABELS[type]}</span>
+                            <span className="text-xs italic">à créer</span>
+                        </li>
+                    ))}
+                </ul>
             )}
             {fiche.opportunite && (
                 <p className="mt-3 border-t border-slate-100 pt-3 text-sm">

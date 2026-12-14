@@ -2,6 +2,7 @@
 
 namespace App\Modules\Achats\Services;
 
+use App\Core\Activite\JournalActivite;
 use App\Core\Sequences\SequenceService;
 use App\Modules\Achats\Events\CommandeFournisseurValidee;
 use App\Modules\Achats\Events\FactureAchatValidee;
@@ -29,6 +30,7 @@ class AchatService
     public function __construct(
         private SequenceService $sequences,
         private CompteDeReglement $compteDeReglement,
+        private JournalActivite $journal,
     ) {}
 
     public function create(array $data): DocumentAchat
@@ -47,6 +49,8 @@ class AchatService
             ]);
 
             $this->syncLignes($document, $data['lignes']);
+
+            $this->journal->achat($document, JournalActivite::CREE, ['code' => $document->code]);
 
             return $document->load(['lignes', 'tiers', 'entrepot']);
         });
@@ -85,7 +89,11 @@ class AchatService
     public function delete(DocumentAchat $document): void
     {
         $this->assertBrouillon($document);
-        $document->delete();
+
+        DB::transaction(function () use ($document) {
+            $this->journal->achat($document, JournalActivite::SUPPRIME, ['code' => $document->code]);
+            $document->delete();
+        });
     }
 
     public function valider(DocumentAchat $document): DocumentAchat
@@ -111,6 +119,22 @@ class AchatService
             // La facture fournisseur fige les prix d'achat : dernier prix connu.
             if ($document->type === DocumentAchat::TYPE_FACTURE) {
                 $this->mettreAJourPrixAchat($document);
+            }
+
+            $this->journal->achat($document, JournalActivite::VALIDE, ['code' => $document->code]);
+
+            // Une réception validée REÇOIT sa commande, une facture validée
+            // FACTURE sa source : la pièce d'origine le dit dans son historique.
+            $suite = match ($document->type) {
+                DocumentAchat::TYPE_RECEPTION => JournalActivite::RECU,
+                DocumentAchat::TYPE_FACTURE => JournalActivite::FACTURE,
+                default => null,
+            };
+            $source = $suite !== null && $document->source_document_id !== null
+                ? DocumentAchat::query()->find($document->source_document_id)
+                : null;
+            if ($source !== null) {
+                $this->journal->achat($source, $suite, ['par' => JournalActivite::reference($document)]);
             }
 
             match ($document->type) {
@@ -211,6 +235,9 @@ class AchatService
                 'total_ttc' => round($totalHt + $totalTva, 2),
             ]);
 
+            $this->journal->achat($document, JournalActivite::CREE, ['code' => $document->code, 'source' => JournalActivite::reference($source)]);
+            $this->journal->achat($source, JournalActivite::CONVERTI, ['vers' => JournalActivite::reference($document)]);
+
             return $document->fresh(['lignes', 'tiers', 'entrepot', 'source']);
         });
     }
@@ -269,8 +296,16 @@ class AchatService
                 'note' => $data['note'] ?? null,
             ]);
 
+            $this->journal->achat($document, JournalActivite::PAIEMENT, [
+                'paiement_id' => $paiement->id,
+                'montant' => number_format((float) $paiement->montant, 2, '.', ''),
+                'mode' => $paiement->mode,
+                'date_paiement' => substr((string) $paiement->date_paiement, 0, 10),
+            ]);
+
             if ($document->resteAPayer() <= 0.009) {
                 $document->update(['statut' => DocumentAchat::STATUT_PAYE]);
+                $this->journal->achat($document, JournalActivite::PAYE);
             }
 
             event(new PaiementFournisseurEnregistre($paiement, $document));

@@ -130,6 +130,8 @@ export default function CommentairesTiers({ tiersId }: { tiersId: number }) {
     const rafraichir = () => {
         queryClient.invalidateQueries({ queryKey: ['tiers-commentaires', tiersId] });
         queryClient.invalidateQueries({ queryKey: ['tiers-synthese', String(tiersId)] });
+        // La note entre dans l'« Activité récente » de la vue d'ensemble.
+        queryClient.invalidateQueries({ queryKey: ['tiers-vue-360', tiersId] });
     };
 
     const publication = useMutation({

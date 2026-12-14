@@ -128,6 +128,8 @@ export default function SoldeOuverture({
             queryClient.invalidateQueries({ queryKey: ['tiers-vue-ensemble', tiers.id] });
             queryClient.invalidateQueries({ queryKey: ['tiers-releve', tiers.id] });
             queryClient.invalidateQueries({ queryKey: ['tiers-solde-ouverture', tiers.id] });
+            // Le « Solde dû » de la vue 360 (en tête de fiche) lit le même grand livre.
+            queryClient.invalidateQueries({ queryKey: ['tiers-vue-360', tiers.id] });
             onSaisi(saisi, avertissement ?? null);
         },
         onError: (err) => {

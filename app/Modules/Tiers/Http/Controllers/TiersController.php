@@ -6,6 +6,7 @@ use App\Core\Tenancy\TenantContext;
 use App\Http\Controllers\Controller;
 use App\Modules\Achats\Models\DocumentAchat;
 use App\Modules\Achats\Models\DocumentAchatLigne;
+use App\Modules\Catalogue\Models\CategorieTarifaire;
 use App\Modules\Catalogue\Models\Produit;
 use App\Modules\Catalogue\Services\ImageProduitService;
 use App\Modules\Compta\Models\EcritureLigne;
@@ -19,11 +20,13 @@ use App\Modules\Tiers\Services\EncoursService;
 use App\Modules\Tiers\Services\ExportTiersService;
 use App\Modules\Tiers\Services\ReleveService;
 use App\Modules\Tiers\Services\TiersService;
+use App\Modules\Tiers\Services\Vue360TiersService;
 use App\Modules\Tiers\Services\VueEnsembleService;
 use App\Modules\Tresorerie\Models\ChargeRecurrente;
 use App\Modules\Ventes\Models\DocumentVente;
 use App\Modules\Ventes\Models\DocumentVenteLigne;
 use App\Modules\Ventes\Models\Paiement;
+use App\Modules\Ventes\Services\FacturesDues;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -355,7 +358,23 @@ class TiersController extends Controller
                     ->whereBetween('date_document', [$du->toDateString(), $au->toDateString()])
                     ->sum('total_ttc'),
             );
+
+            // La facture que le bouton « Relancer » de l'en-tête propose :
+            // la plus ancienne échue ET réellement due (FacturesDues), lue
+            // ici — un champ léger — plutôt que dans la vue 360 entière, qui
+            // ne se charge que sur la vue d'ensemble.
+            $aujourdhui = CarbonImmutable::now()->toDateString();
+            $premiere = app(FacturesDues::class)->lignes(fn ($q) => $q
+                ->where('tiers_id', $tiers->id)
+                ->whereNotNull('date_echeance')
+                ->whereDate('date_echeance', '<', $aujourdhui))->first();
+            $data['relance_prioritaire'] = $premiere === null ? null : ['id' => $premiere->id, 'code' => $premiere->code];
         }
+
+        // Le nom de la catégorie tarifaire, pour le badge de l'en-tête.
+        $data['categorie_tarifaire'] = $tiers->categorie_tarifaire_id !== null
+            ? CategorieTarifaire::query()->whereKey($tiers->categorie_tarifaire_id)->value('name')
+            : null;
 
         if ($utilisateur->hasPermission('achats')) {
             $data['achats_ttc'] = $this->montant(
@@ -367,6 +386,15 @@ class TiersController extends Controller
         }
 
         return response()->json(['data' => $data]);
+    }
+
+    /**
+     * La fiche « 360 » : indicateurs, série de 12 mois, pièces ouvertes,
+     * articles, CRM et activité récente — chaque bloc sous son droit.
+     */
+    public function vue360(Request $request, Tiers $tiers, Vue360TiersService $service): JsonResponse
+    {
+        return response()->json($service->pour($tiers, $request->user()));
     }
 
     /**
@@ -383,11 +411,19 @@ class TiersController extends Controller
      */
     public function vueEnsemble(Request $request, Tiers $tiers, VueEnsembleService $service): JsonResponse
     {
-        $periode = $request->validate([
+        $valide = $request->validate([
             'periode' => ['sometimes', 'string', Rule::in(VueEnsembleService::PERIODES)],
-        ])['periode'] ?? VueEnsembleService::PERIODE_DEFAUT;
+            // `revenus=0` : l'écran qui trace déjà le CA ailleurs (fiche 360)
+            // ne fait pas calculer une seconde fois une série qu'il n'affiche pas.
+            'revenus' => ['sometimes', 'boolean'],
+        ]);
 
-        return response()->json($service->pour($tiers, $request->user(), $periode));
+        return response()->json($service->pour(
+            $tiers,
+            $request->user(),
+            $valide['periode'] ?? VueEnsembleService::PERIODE_DEFAUT,
+            avecRevenus: (bool) ($valide['revenus'] ?? true),
+        ));
     }
 
     /**

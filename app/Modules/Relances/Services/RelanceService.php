@@ -2,14 +2,18 @@
 
 namespace App\Modules\Relances\Services;
 
+use App\Core\Activite\JournalActivite;
 use App\Modules\Effets\Models\Effet;
 use App\Modules\Relances\Models\Relance;
 use App\Modules\Ventes\Models\DocumentVente;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class RelanceService
 {
+    public function __construct(private JournalActivite $journal) {}
+
     /**
      * Factures échues non soldées à relancer, triées par retard décroissant.
      * Échéance effective = date d'échéance si renseignée, sinon date de pièce.
@@ -89,13 +93,21 @@ class RelanceService
             throw ValidationException::withMessages(['document_vente_id' => 'Cette facture est déjà soldée.']);
         }
 
-        return Relance::create([
-            'document_vente_id' => $facture->id,
-            'user_id' => auth()->id(),
-            'niveau' => $niveau,
-            'canal' => $canal,
-            'note' => $note,
-        ]);
+        return DB::transaction(function () use ($facture, $niveau, $canal, $note) {
+            $relance = Relance::create([
+                'document_vente_id' => $facture->id,
+                'user_id' => auth()->id(),
+                'niveau' => $niveau,
+                'canal' => $canal,
+                'note' => $note,
+            ]);
+
+            $this->journal->vente($facture, JournalActivite::RELANCE, [
+                'relance_id' => $relance->id, 'niveau' => $niveau, 'canal' => $canal,
+            ]);
+
+            return $relance;
+        });
     }
 
     /** Historique des relances d'une facture (plus récentes d'abord). */

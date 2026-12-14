@@ -2,6 +2,7 @@
 
 namespace App\Modules\Ventes\Http\Controllers;
 
+use App\Core\Activite\JournalActivite;
 use App\Core\Http\PageImpression;
 use App\Http\Controllers\Controller;
 use App\Modules\Ventes\Http\Requests\StoreDocumentVenteRequest;
@@ -13,6 +14,7 @@ use App\Modules\Ventes\Services\DocumentPdfService;
 use App\Modules\Ventes\Services\EFactureService;
 use App\Modules\Ventes\Services\FicheVenteService;
 use App\Modules\Ventes\Services\VenteService;
+use App\Modules\Ventes\Services\Vue360VenteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -206,6 +208,24 @@ class VentesController extends Controller
         $this->service->ajouterPaiement($document, $request->validated());
 
         return new DocumentVenteResource($document->fresh(['lignes', 'tiers', 'paiements.compteTresorerie']));
+    }
+
+    /** La pièce « 360 » : disponibilité par ligne, rentabilité, parcours, historique. */
+    public function vue360(Request $request, DocumentVente $document, Vue360VenteService $vue): JsonResponse
+    {
+        // Coûts et marge découlent des pièces d'achat : droit achats.
+        $voitCouts = $request->user()->hasPermission('achats');
+
+        return response()->json([
+            'data' => $vue->pour($document, $voitCouts),
+            'capacites' => ['couts' => $voitCouts],
+        ]);
+    }
+
+    /** Le journal d'activité de la pièce, complété de ce qui est daté en base. */
+    public function historique(DocumentVente $document, JournalActivite $journal): JsonResponse
+    {
+        return response()->json(['data' => $journal->historiqueVente($document)]);
     }
 
     public function efacture(DocumentVente $document, EFactureService $efacture)

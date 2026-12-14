@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import SelecteurProduit from '@/components/SelecteurProduit';
 import { api } from '@/lib/api';
@@ -17,12 +18,16 @@ export default function StockNiveaux({ entrepots }: { entrepots: Entrepot[] }) {
     const [search, setSearch] = useState('');
     const [entrepotId, setEntrepotId] = useState('');
     const [page, setPage] = useState(1);
-    const [showForm, setShowForm] = useState(false);
+    // « ?ajuster=ID » : venue de la fiche d'un article, le formulaire s'ouvre
+    // en ajustement sur cet article ; rien n'est enregistré sans validation.
+    const [params] = useSearchParams();
+    const ajuster = /^\d+$/.test(params.get('ajuster') ?? '') ? (params.get('ajuster') as string) : '';
+    const [showForm, setShowForm] = useState(ajuster !== '');
     const [error, setError] = useState<string | null>(null);
 
-    const [produitId, setProduitId] = useState('');
+    const [produitId, setProduitId] = useState(ajuster);
     const [formEntrepotId, setFormEntrepotId] = useState('');
-    const [type, setType] = useState('entree');
+    const [type, setType] = useState(ajuster !== '' ? 'ajustement' : 'entree');
     const [quantite, setQuantite] = useState('');
     const [note, setNote] = useState('');
 

@@ -6,7 +6,6 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { formatMAD } from '@/lib/format';
-import { useFormats } from '@/lib/formats-langue';
 import { useT } from '@/lib/langue';
 import { useConfirmer } from '@/components/Confirmation';
 import MenuDeroulant, { type ElementMenu } from '@/components/MenuDeroulant';
@@ -23,6 +22,8 @@ import ReleveTiers from '@/pages/tiers/ReleveTiers';
 import SoldeOuverture, { type CompteTiers } from '@/pages/tiers/SoldeOuverture';
 import TiersTimeline from '@/pages/tiers/TiersTimeline';
 import VueEnsembleTiers, { type VueEnsembleReponse } from '@/pages/tiers/VueEnsembleTiers';
+import Vue360Tiers, { type Vue360TiersReponse } from '@/pages/tiers/Vue360Tiers';
+import { PanneauWhatsApp, domaineWhatsApp, type CibleWhatsApp } from '@/components/EnvoiWhatsApp';
 import type { DocumentAchat, DocumentType, DocumentVente, Paginated, Tiers } from '@/types';
 
 type Synthese = {
@@ -40,6 +41,10 @@ type Synthese = {
     // n'est volontairement pas lu. L'impayé affiché est celui du grand
     // livre, servi par la vue d'ensemble — le même que la liste.
     achats_ttc?: string;
+    /** La plus ancienne facture échue réellement due (droit ventes) : le bouton « Relancer » de l'en-tête. */
+    relance_prioritaire?: { id: number; code: string } | null;
+    /** Nom de la catégorie tarifaire, pour le badge de l'en-tête. */
+    categorie_tarifaire?: string | null;
     premier_document: string | null;
     dernier_document: string | null;
 };
@@ -448,7 +453,11 @@ function FicheTiers({
     const vueEnsemble = useQuery({
         queryKey: ['tiers-vue-ensemble', tiers.id, periode],
         queryFn: async () => {
-            const { data } = await api.get<VueEnsembleReponse>(`/tiers/${tiers.id}/vue-ensemble`, { params: { periode } });
+            // Avec le droit ventes, le CA de douze mois est tracé par la vue
+            // 360 : le serveur ne calcule pas une seconde série masquée.
+            const { data } = await api.get<VueEnsembleReponse>(`/tiers/${tiers.id}/vue-ensemble`, {
+                params: can('ventes') ? { periode, revenus: 0 } : { periode },
+            });
             return data;
         },
         enabled: onglet === 'apercu',
@@ -456,7 +465,23 @@ function FicheTiers({
         retry: reessayerSiPanne,
     });
     const vueIndisponible = vueEnsemble.isError && vueEnsemble.data === undefined;
-    const { montant } = useFormats();
+
+    // La vue « 360 » : indicateurs, pièces ouvertes, articles, CRM, activité.
+    // Une trentaine de requêtes : chargée sur la seule vue d'ensemble, qui
+    // l'affiche, et gardée 30 s — parcourir la liste au clavier, ou revenir
+    // sur un tiers déjà vu, ne la recalcule pas à chaque pas. L'en-tête lit
+    // ce qu'il lui faut (facture à relancer, tarif) dans la synthèse.
+    const vue360 = useQuery({
+        queryKey: ['tiers-vue-360', tiers.id],
+        queryFn: async () => (await api.get<Vue360TiersReponse>(`/tiers/${tiers.id}/vue-360`)).data,
+        enabled: onglet === 'apercu',
+        staleTime: 30_000,
+        retry: reessayerSiPanne,
+    });
+    const [whatsapp, setWhatsapp] = useState<CibleWhatsApp | null>(null);
+    const peutRelancer = features.relances && can(domaineWhatsApp('relance'), 'write');
+    const relancer = peutRelancer ? (f: { id: number; code: string }) => setWhatsapp({ type: 'relance', documentId: f.id, code: f.code }) : undefined;
+    const plusAncienneEnRetard = synthese?.relance_prioritaire ?? undefined;
 
     // Sous 1280 px, la liste qu'on vient de quitter est masquée : le focus qui
     // y était retombe sur <body>, et Tab repartait du menu. On le pose sur le
@@ -493,6 +518,7 @@ function FicheTiers({
         // Convertir un prospect ou toucher au tiers peut changer ce qu'il est
         // (client ou non) : la vue d'ensemble se relit, toutes périodes.
         queryClient.invalidateQueries({ queryKey: ['tiers-vue-ensemble', tiers.id] });
+        queryClient.invalidateQueries({ queryKey: ['tiers-vue-360', tiers.id] });
         queryClient.invalidateQueries({ queryKey: ['selecteur-tiers'] });
         queryClient.invalidateQueries({ queryKey: ['selecteur-tiers-fiche', tiers.id] });
         queryClient.invalidateQueries({ queryKey: ['tiers-count'] });
@@ -709,30 +735,8 @@ function FicheTiers({
         facture: t('Facture'),
     };
 
-    // Les cases chiffrées : « … » tant que la synthèse est attendue, « — »
-    // quand elle a échoué — « … » à vie ne disait pas qu'il fallait réessayer.
-    const kpi = (valeur: (s: Synthese) => string) => (synthese ? valeur(synthese) : syntheseIndisponible ? '—' : '…');
-
-    // Le bandeau des chiffres clients : un CLIENT, et un rôle qui voit les
-    // ventes — le caissier voit ce que doit le client (compte et crédit, plus
-    // bas, comme à la caisse), pas ce qu'il rapporte. Client au sens du
-    // serveur dès sa réponse ; avant, sa règle supposée — coché client ou
-    // prospect. Un tiers sans case, supposé client par l'écran et démenti par
-    // le serveur, gardait un « Créances impayées : — » à vie.
+    // Client ou prospect : la règle du serveur, supposée avant sa réponse.
     const clientSuppose = tiers.is_client || tiers.is_prospect;
-    const estClient = vueEnsemble.data ? vueEnsemble.data.data.client : clientSuppose;
-    const bandeClient = estClient && can('ventes');
-    const compte = vueEnsemble.data?.data.compte;
-
-    const chiffresIndisponibles = syntheseIndisponible && (
-        <p role="alert" className="mt-3 text-sm text-amber-800">
-            {t('Chiffres indisponibles.')}
-            <button type="button" onClick={onRechargerSynthese} className="ms-2 font-medium text-amber-900 underline">
-                {t('Réessayer')}
-            </button>
-        </p>
-    );
-
     const BOUTON = 'rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 transition hover:bg-slate-50';
 
     return (
@@ -751,7 +755,14 @@ function FicheTiers({
         >
             {/* ---------------------------- en-tête ----------------------------- */}
             <div className="rounded-xl bg-white p-4 shadow-sm @md:p-5">
-                <div className="flex items-start gap-2">
+                <div className="flex items-start gap-3">
+                    {/* Pas de logo de tiers en base : ses initiales. */}
+                    <span
+                        aria-hidden="true"
+                        className="mt-1 hidden size-12 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-base font-semibold text-emerald-800 @sm:flex xl:mt-0"
+                    >
+                        {vue360.data?.data.tiers.initiales ?? initiales(tiers.name)}
+                    </span>
                     <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-4 gap-y-3">
                         <div className="min-w-0">
                             {/* Au bureau la liste est déjà à côté : le lien ne sert
@@ -788,12 +799,49 @@ function FicheTiers({
                                 {tiers.is_prospect && <Etiquette couleur="violet">{t('Prospect')}</Etiquette>}
                                 {tiers.is_supplier && <Etiquette couleur="sky">{t('Fournisseur')}</Etiquette>}
                                 {!tiers.is_active && <Etiquette couleur="slate">{t('Inactif')}</Etiquette>}
+                                {synthese?.categorie_tarifaire && (
+                                    <Etiquette couleur="amber">
+                                        {t('Tarif {nom}', { nom: synthese.categorie_tarifaire })}
+                                    </Etiquette>
+                                )}
                             </div>
+                            {(tiers.ice || tiers.city) && (
+                                <p className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-500">
+                                    {tiers.ice && (
+                                        <span>
+                                            ICE <span className="font-mono">{tiers.ice}</span>
+                                        </span>
+                                    )}
+                                    {tiers.city && <bdi>{tiers.city}</bdi>}
+                                </p>
+                            )}
                         </div>
 
                         {/* Sur téléphone, « Nouvelle transaction » se réduit à
                             « + » : le nom accessible, lui, reste entier. */}
                         <div className="flex flex-wrap items-center gap-2">
+                            {relancer && plusAncienneEnRetard && (
+                                <button
+                                    type="button"
+                                    onClick={() => relancer(plusAncienneEnRetard)}
+                                    className={BOUTON}
+                                    // Le nom visible reste le nom accessible ; la facture visée
+                                    // (la plus ancienne en retard) est dans l'info-bulle.
+                                    title={t('Relancer {code} par WhatsApp', { code: plusAncienneEnRetard.code })}
+                                >
+                                    {t('Relancer (WhatsApp)')}
+                                </button>
+                            )}
+                            {releveVisible && (
+                                <button type="button" onClick={() => majParams({ onglet: 'releve' })} className={BOUTON}>
+                                    {t('Relevé PDF')}
+                                </button>
+                            )}
+                            {can('ventes', 'write') && !fournisseurPur && (
+                                <Link to={vente('devis')} className={BOUTON}>
+                                    {t('+ Nouveau devis')}
+                                </Link>
+                            )}
                             {can('tiers', 'write') && (
                                 // La chaîne de requête ENTIÈRE suit jusqu'au formulaire,
                                 // qui la rend au retour : on retrouve ses filtres ET
@@ -866,81 +914,19 @@ function FicheTiers({
             {/* ---------------------------- contenu ----------------------------- */}
             {onglet === 'apercu' && (
                 <div className="space-y-4">
-                    {/* Les chiffres CLIENTS — réservés à un client ET à qui
-                        voit les ventes : sans ce droit, la synthèse omet le
-                        chiffre d'affaires, et le compte client reste lisible
-                        plus bas. Les cases sont posées même sans données : leur
-                        arrivée ne décale rien, et « … » ne prétend aucun montant.
-
-                        DEUX DÉFINITIONS, DEUX LIBELLÉS. Le facturé vient des
-                        pièces, TTC, avoirs non déduits ; les revenus du
-                        graphique sont hors taxes, avoirs déduits. Écrire
-                        « chiffre d'affaires » sur les deux, c'était afficher
-                        deux montants contradictoires sous le même nom. L'impayé,
-                        lui, est le compte client du GRAND LIVRE, celui de la
-                        liste et du tableau « Compte client » : calculé sur les
-                        pièces, il divergeait au premier effet ou au premier avoir. */}
-                    {bandeClient && (
-                        <section aria-label={t('Synthèse')} className="rounded-xl bg-white p-5 shadow-sm">
-                            <div className="grid gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
-                                <Kpi
-                                    libelle={t('Facturé TTC')}
-                                    valeur={kpi((s) => montant(s.ca_ttc))}
-                                    detail={t('avoirs non déduits')}
-                                />
-                                {/* Les douze mois ENTIERS du graphique « 12 derniers
-                                    mois », pas un an glissant au jour près. */}
-                                <Kpi
-                                    libelle={t('Facturé TTC sur 12 mois')}
-                                    valeur={kpi((s) => montant(s.ca_12_mois))}
-                                    detail={t('avoirs non déduits')}
-                                />
-                                <Kpi
-                                    libelle={t('Créances impayées')}
-                                    valeur={
-                                        vueEnsemble.data
-                                            ? compte
-                                                ? montant(compte.creances)
-                                                : '—'
-                                            : vueIndisponible
-                                              ? '—'
-                                              : '…'
-                                    }
-                                    alerte={Number(compte?.creances ?? 0) > 0}
-                                    // Le montant EN TÊTE : coupé en fin de case, c'est
-                                    // lui qu'on perdait. Et pas « crédit » : la carte
-                                    // Conditions parle de LIMITE de crédit.
-                                    detail={
-                                        Number(compte?.credits ?? 0) > 0
-                                            ? t('{montant} en faveur du client', { montant: montant(compte?.credits) })
-                                            : undefined
-                                    }
-                                />
-                                <Kpi
-                                    libelle={t('Relation depuis')}
-                                    valeur={kpi((s) => s.premier_document ?? '—')}
-                                    detail={
-                                        synthese?.dernier_document
-                                            ? `${t('dernière pièce')} ${synthese.dernier_document}`
-                                            : undefined
-                                    }
-                                />
-                            </div>
-                            {chiffresIndisponibles}
-                        </section>
-                    )}
-
-                    {/* Le résumé des achats vient de la MÊME synthèse — aucune
-                        requête de plus — et seulement pour qui a accès aux achats. */}
-                    {achatsVisibles && (
-                        <section aria-label={t('Achats')} className="rounded-xl bg-white p-5 shadow-sm">
-                            <div className="grid gap-3 @md:grid-cols-2">
-                                <Kpi libelle={t('Achats facturés')} valeur={kpi((s) => montant(s.achats_ttc))} />
-                                <Kpi libelle={t("Pièces d'achat")} valeur={kpi((s) => String(s.achats))} />
-                            </div>
-                            {!bandeClient && chiffresIndisponibles}
-                        </section>
-                    )}
+                    {/* Le « 360 » : indicateurs, graphique, pièces ouvertes,
+                        articles, CRM et activité — blocs filtrés par le
+                        serveur selon les droits. Le compte client, les
+                        conditions, le contact et l'adresse suivent, dans la
+                        vue d'ensemble de toujours (sans son graphique, que
+                        celui du 360 remplace). */}
+                    <Vue360Tiers
+                        reponse={vue360.data}
+                        enErreur={vue360.isError}
+                        onReessayer={() => vue360.refetch()}
+                        onRelancer={relancer}
+                        onVoirTransactions={() => majParams({ onglet: 'transactions' })}
+                    />
 
                     <VueEnsembleTiers
                         tiers={tiers}
@@ -954,6 +940,7 @@ function FicheTiers({
                         lienModifier={{ pathname: `/tiers/${id}/modifier`, search }}
                         clientSuppose={clientSuppose}
                         onSaisirOuverture={peutSaisirOuverture ? () => setSaisieOuverture('client') : undefined}
+                        sansRevenus={vue360.data?.data.client !== undefined}
                     />
                 </div>
             )}
@@ -1151,6 +1138,16 @@ function FicheTiers({
                 <ApercuVente id={apercu} onFermer={() => setApercu(null)} surcouche lienClient={false} />
             )}
 
+            {whatsapp && (
+                <PanneauWhatsApp
+                    cible={whatsapp}
+                    onFermer={() => {
+                        setWhatsapp(null);
+                        queryClient.invalidateQueries({ queryKey: ['tiers-vue-360', tiers.id] });
+                    }}
+                />
+            )}
+
             {saisieOuverture !== null && (
                 <SoldeOuverture
                     tiers={tiers}
@@ -1252,12 +1249,20 @@ function Kpi({
     );
 }
 
+/** Deux initiales (« Société Atlas » → « SA »), en attendant la réponse du serveur. */
+function initiales(nom: string): string {
+    const mots = nom.trim().split(/\s+/).filter(Boolean);
+
+    return ((mots[0]?.[0] ?? '') + (mots[1]?.[0] ?? '')).toUpperCase() || '?';
+}
+
 function Etiquette({ couleur, children }: { couleur: string; children: React.ReactNode }) {
     const couleurs: Record<string, string> = {
         emerald: 'bg-emerald-100 text-emerald-700',
         sky: 'bg-sky-100 text-sky-700',
         violet: 'bg-violet-100 text-violet-700',
         slate: 'bg-slate-200 text-slate-600',
+        amber: 'bg-amber-100 text-amber-800',
     };
 
     return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${couleurs[couleur]}`}>{children}</span>;
