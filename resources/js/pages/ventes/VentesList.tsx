@@ -2,14 +2,17 @@ import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
-import { formatMAD } from '@/lib/format';
+import { formatDate, formatMAD } from '@/lib/format';
 import { useDebounce } from '@/lib/useDebounce';
 import { useT } from '@/lib/langue';
+import CarteLigne, { CartesVides, ListeCartes } from '@/components/CarteLigne';
+import OngletsPage from '@/components/OngletsPage';
 import Pagination from '@/components/Pagination';
+import { MEDIA_SM, useMediaQuery } from '@/lib/useMediaQuery';
 import SelecteurAnnee from '@/components/SelecteurAnnee';
 import { etatEcheance } from '@/lib/echeance';
 import ApercuVente from '@/pages/ventes/ApercuVente';
-import { abandonnerBrouillonsWhatsApp } from '@/components/EnvoiWhatsApp';
+import { abandonnerBrouillonsWhatsApp, brouillonsWhatsAppEnCours } from '@/components/EnvoiWhatsApp';
 import { statutClasses, statutLabel, TYPE_LABELS, TYPE_LABELS_PLURAL } from '@/pages/ventes/common';
 import type { DocumentType, DocumentVente, Paginated } from '@/types';
 
@@ -23,7 +26,8 @@ type Triable = (typeof TRIABLES)[number];
 
 export default function VentesList() {
     const t = useT();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [searchParams] = useSearchParams();
+    const large = useMediaQuery(MEDIA_SM);
     const type = (TABS.includes(searchParams.get('type') as DocumentType)
         ? searchParams.get('type')
         : 'devis') as DocumentType;
@@ -104,12 +108,20 @@ export default function VentesList() {
     // de ligne le ferait disparaître sans un mot. La réponse est ATTENDUE : la
     // question est posée dans une fenêtre de l'application, pas par un
     // window.confirm qui répond sur-le-champ (une promesse, toujours vraie à
-    // l'œil d'un `if`, laisserait tout passer).
-    const switchTab = async (tab: DocumentType) => {
-        if (!(await abandonnerBrouillonsWhatsApp())) return;
-        setSearchParams({ type: tab });
+    // l'œil d'un `if`, laisserait tout passer). Les onglets sont des liens
+    // (`?type=…`) : la garde passe par OngletsPage, qui demande PUIS ferme
+    // l'aperçu. Par Précédent (ou le geste retour), le type change sans
+    // question possible : l'aperçu se referme alors seulement s'il ne porte
+    // aucun message retouché — sinon il reste ouvert, comme avant.
+    const quitterType = async () => {
+        if (!(await abandonnerBrouillonsWhatsApp())) return false;
         setApercu(null);
+        return true;
     };
+
+    useEffect(() => {
+        if (!brouillonsWhatsAppEnCours()) setApercu(null);
+    }, [type]);
 
     const ouvrirApercu = async (documentId: number) => {
         if (documentId !== apercu && !(await abandonnerBrouillonsWhatsApp())) return;
@@ -134,8 +146,8 @@ export default function VentesList() {
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
                     <h1 className="text-xl font-semibold text-slate-900">{t('Ventes')}</h1>
                     <p className="mt-1 text-sm text-slate-500">{t('Devis, commandes, factures et avoirs')}</p>
                 </div>
@@ -148,19 +160,14 @@ export default function VentesList() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-                <div className="flex max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white p-1">
-                    {TABS.map((tab) => (
-                        <button
-                            key={tab}
-                            onClick={() => switchTab(tab)}
-                            className={`shrink-0 whitespace-nowrap rounded-md px-4 py-1.5 text-sm font-medium transition ${
-                                type === tab ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                            }`}
-                        >
-                            {t(TYPE_LABELS_PLURAL[tab])}
-                        </button>
-                    ))}
-                </div>
+                <OngletsPage
+                    etiquette={t('Types de pièces')}
+                    libelleListe={t('Section')}
+                    className="w-full sm:w-auto"
+                    actif={type}
+                    garde={quitterType}
+                    onglets={TABS.map((tab) => ({ cle: tab, libelle: t(TYPE_LABELS_PLURAL[tab]), vers: `?type=${tab}` }))}
+                />
 
                 <input
                     value={search}
@@ -277,7 +284,109 @@ export default function VentesList() {
 
             <div className={`grid gap-4 ${apercu !== null ? 'lg:grid-cols-3' : 'lg:grid-cols-1'}`}>
                 <div className={`min-w-0 ${apercu !== null ? 'lg:col-span-2' : ''}`}>
-                    <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
+                    {!large ? (
+                        <div className="space-y-3">
+                            {/* Les cartes n'ont pas d'en-têtes de colonnes : le tri, qui
+                                passe au bureau par ces en-têtes, se règle ici. */}
+                            <div className="flex items-end gap-2">
+                                <label className="min-w-0 flex-1">
+                                    <span className="mb-1 block text-xs font-medium text-slate-600">{t('Trier par')}</span>
+                                    <select
+                                        value={tri}
+                                        onChange={(e) => {
+                                            setTri(e.target.value as Triable);
+                                            setPage(1);
+                                        }}
+                                        className="min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm"
+                                    >
+                                        {(
+                                            [
+                                                ['date_document', 'Date'],
+                                                ['code', 'Code'],
+                                                ...(type === 'facture' ? ([['date_echeance', 'Échéance']] as const) : []),
+                                                ['total_ttc', 'Total TTC'],
+                                                ['statut', 'Statut'],
+                                            ] as const
+                                        ).map(([cle, libelle]) => (
+                                            <option key={cle} value={cle}>
+                                                {t(libelle)}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setDirection((d) => (d === 'asc' ? 'desc' : 'asc'));
+                                        setPage(1);
+                                    }}
+                                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-700"
+                                >
+                                    <span aria-hidden>{direction === 'asc' ? '↑' : '↓'}</span>
+                                    {direction === 'asc' ? t('Ordre croissant') : t('Ordre décroissant')}
+                                </button>
+                            </div>
+                            {isLoading && <CartesVides>{t('Chargement…')}</CartesVides>}
+                            {!isLoading && data?.data.length === 0 && (
+                                <CartesVides>
+                                    {filtresActifs > 0 || recherche
+                                        ? t('Aucun document ne correspond à ces critères.')
+                                        : t('Aucun document. Créez le premier !')}
+                                </CartesVides>
+                            )}
+                            {data && data.data.length > 0 && (
+                                <ListeCartes etiquette={t(TYPE_LABELS_PLURAL[type])}>
+                                    {data.data.map((doc) => (
+                                        <CarteLigne
+                                            key={doc.id}
+                                            code={doc.code}
+                                            etat={
+                                                <span className={`rounded px-1.5 py-0.5 text-xs ${statutClasses(doc.statut)}`}>
+                                                    {statutLabel(doc)}
+                                                </span>
+                                            }
+                                            titre={doc.tiers?.name ?? '—'}
+                                            details={
+                                                <>
+                                                    <span className="tabular-nums">{formatDate(doc.date_document)}</span>
+                                                    {type === 'facture' && doc.date_echeance && (
+                                                        <Echeance doc={doc} prefixe={t('Échéance')} />
+                                                    )}
+                                                </>
+                                            }
+                                            montant={
+                                                <>
+                                                    {formatMAD(doc.total_ttc)}
+                                                    {type === 'facture' && doc.statut !== 'brouillon' && doc.reste_a_payer && parseFloat(doc.reste_a_payer) > 0 && (
+                                                        <span className="block text-end text-xs font-normal text-slate-500">
+                                                            {t('Reste à payer')} {formatMAD(doc.reste_a_payer)}
+                                                        </span>
+                                                    )}
+                                                </>
+                                            }
+                                            onOuvrir={() => ouvrirApercu(doc.id)}
+                                            choisie={apercu === doc.id}
+                                        />
+                                    ))}
+                                </ListeCartes>
+                            )}
+                            {data && (
+                                <div className="overflow-hidden rounded-xl bg-white shadow-sm">
+                                    <Pagination
+                                        meta={{ ...data.meta, per_page: perPage }}
+                                        onPage={setPage}
+                                        onPerPage={setPerPage}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                    <div
+                        role="region"
+                        aria-label={t(TYPE_LABELS_PLURAL[type])}
+                        tabIndex={0}
+                        className="overflow-x-auto rounded-xl bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    >
                         <table className="w-full text-left text-sm">
                             <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500">
                                 <tr>
@@ -320,7 +429,7 @@ export default function VentesList() {
                                         <td className="px-4 py-3 font-mono text-xs font-medium text-emerald-700">
                                             {doc.code}
                                         </td>
-                                        <td className="px-4 py-3 text-slate-600">{doc.date_document}</td>
+                                        <td className="px-4 py-3 text-slate-600">{formatDate(doc.date_document)}</td>
                                         <td className="px-4 py-3 font-medium text-slate-900">{doc.tiers?.name}</td>
                                         {type === 'facture' && (
                                             <td className="px-4 py-3">
@@ -355,6 +464,7 @@ export default function VentesList() {
                             />
                         )}
                     </div>
+                    )}
                 </div>
 
                 {apercu !== null && <ApercuVente id={apercu} onFermer={() => setApercu(null)} />}
@@ -370,7 +480,7 @@ export default function VentesList() {
  * soldée il ferait croire à un retard qui n'existe pas, et c'est ainsi qu'on
  * relance un client qui ne doit rien.
  */
-function Echeance({ doc }: { doc: DocumentVente }) {
+function Echeance({ doc, prefixe }: { doc: DocumentVente; prefixe?: string }) {
     const t = useT();
     const etat = etatEcheance(doc.date_echeance);
 
@@ -380,7 +490,10 @@ function Echeance({ doc }: { doc: DocumentVente }) {
 
     return (
         <div className="whitespace-nowrap">
-            <div className="text-slate-600">{doc.date_echeance}</div>
+            <div className="text-slate-600">
+                {prefixe && `${prefixe} `}
+                {formatDate(doc.date_echeance)}
+            </div>
             {due && (
                 <div
                     className={`text-xs font-medium ${

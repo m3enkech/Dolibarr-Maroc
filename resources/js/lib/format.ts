@@ -34,3 +34,13 @@ export function origineMouvement(reference: string | null, note: string | null, 
 
     return !reference || note.includes(reference) ? [t(note)] : [reference, t(note)];
 }
+
+/**
+ * Une date « AAAA-MM-JJ » (ou un horodatage ISO) affichée « JJ/MM/AAAA », la
+ * forme lue au Maroc ; ce qui n'est pas une date passe tel quel, vide → « — ».
+ */
+export function formatDate(value: string | null | undefined): string {
+    if (!value) return '—';
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : value;
+}

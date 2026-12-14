@@ -7,6 +7,8 @@ import type { Paginated, Produit } from '@/types';
 import { useT } from '@/lib/langue';
 import { useConfirmer } from '@/components/Confirmation';
 import MiniatureProduit from '@/components/MiniatureProduit';
+import CarteLigne, { CartesVides, ListeCartes } from '@/components/CarteLigne';
+import { MEDIA_SM, useMediaQuery } from '@/lib/useMediaQuery';
 
 export default function ProduitsList() {
     const t = useT();
@@ -15,6 +17,7 @@ export default function ProduitsList() {
     const [type, setType] = useState('');
     const [page, setPage] = useState(1);
     const queryClient = useQueryClient();
+    const large = useMediaQuery(MEDIA_SM);
 
     const { data, isLoading } = useQuery({
         queryKey: ['produits', { search, type, page }],
@@ -30,13 +33,14 @@ export default function ProduitsList() {
     // La fenêtre de confirmation rend le focus au bouton « Supprimer » de la
     // ligne ; la ligne partie, il tomberait sur <body>. Le tableau, lui, reste.
     const tableau = useRef<HTMLTableElement>(null);
+    const cartes = useRef<HTMLDivElement>(null);
 
     const deleteMutation = useMutation({
         mutationFn: (id: number) => api.delete(`/produits/${id}`),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['produits'] });
             queryClient.invalidateQueries({ queryKey: ['produits-count'] });
-            tableau.current?.focus();
+            (tableau.current ?? cartes.current)?.focus();
         },
     });
 
@@ -54,12 +58,12 @@ export default function ProduitsList() {
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
                     <h1 className="text-xl font-semibold text-slate-900">{t('Catalogue')}</h1>
                     <p className="mt-1 text-sm text-slate-500">{t('Produits et services')}</p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                     <Link
                         to="/catalogue/categories"
                         className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
@@ -75,7 +79,7 @@ export default function ProduitsList() {
                 </div>
             </div>
 
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
                 <input
                     value={search}
                     onChange={(e) => {
@@ -83,7 +87,7 @@ export default function ProduitsList() {
                         setPage(1);
                     }}
                     placeholder={t('Rechercher par nom, code ou code-barres…')}
-                    className="w-72 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    className="w-full min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 sm:w-72 sm:flex-none"
                 />
                 <select
                     value={type}
@@ -100,7 +104,62 @@ export default function ProduitsList() {
                 </select>
             </div>
 
-            <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
+            {!large && (
+                <div ref={cartes} tabIndex={-1} className="space-y-3 focus:outline-none">
+                    {isLoading && <CartesVides>{t('Chargement…')}</CartesVides>}
+                    {!isLoading && data?.data.length === 0 && <CartesVides>{t('Aucun produit. Créez le premier !')}</CartesVides>}
+                    {data && data.data.length > 0 && (
+                        <ListeCartes etiquette={t('Produits et services')}>
+                            {data.data.map((produit) => (
+                                <CarteLigne
+                                    key={produit.id}
+                                    code={produit.code}
+                                    etat={<BadgeType type={produit.type} />}
+                                    titre={
+                                        <span className="flex items-center gap-3">
+                                            <MiniatureProduit url={produit.image_mini_url} nom={produit.name} decorative />
+                                            <span className="min-w-0">
+                                                {produit.name}
+                                                {produit.unit && <span className="ms-1 text-xs font-normal text-slate-400">/ {produit.unit}</span>}
+                                            </span>
+                                        </span>
+                                    }
+                                    details={
+                                        <>
+                                            {t('HT')} <span className="tabular-nums">{formatMAD(produit.sell_price)}</span> · {t('TVA')}{' '}
+                                            {formatTva(produit.tva_rate)}
+                                            {!produit.is_active && (
+                                                <span className="ms-2 rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600">
+                                                    {t('inactif')}
+                                                </span>
+                                            )}
+                                        </>
+                                    }
+                                    montant={<>{formatMAD(produit.sell_price_ttc)} <span className="text-xs font-normal text-slate-500">{t('TTC')}</span></>}
+                                    vers={`/catalogue/${produit.id}`}
+                                    actions={
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDelete(produit)}
+                                            className="rounded-md border border-red-200 px-3 py-1.5 text-sm text-red-600 transition hover:bg-red-50"
+                                        >
+                                            {t('Supprimer')}
+                                        </button>
+                                    }
+                                />
+                            ))}
+                        </ListeCartes>
+                    )}
+                </div>
+            )}
+
+            <div
+                role={large ? 'region' : undefined}
+                aria-label={large ? t('Produits et services') : undefined}
+                tabIndex={large ? 0 : undefined}
+                className="overflow-x-auto rounded-xl bg-white shadow-sm empty:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+                {large && (
                 <table
                     ref={tableau}
                     tabIndex={-1}
@@ -113,7 +172,7 @@ export default function ProduitsList() {
                             <th className="px-4 py-3">{t('Nom')}</th>
                             <th className="px-4 py-3">{t('Type')}</th>
                             <th className="px-4 py-3 text-right">{t('Prix HT')}</th>
-                            <th className="px-4 py-3 text-right">TVA</th>
+                            <th className="px-4 py-3 text-right">{t('TVA')}</th>
                             <th className="px-4 py-3 text-right">{t('Prix TTC')}</th>
                             <th className="px-4 py-3 text-right">{t('Actions')}</th>
                         </tr>
@@ -196,9 +255,10 @@ export default function ProduitsList() {
                         ))}
                     </tbody>
                 </table>
+                )}
 
                 {data && data.meta.last_page > 1 && (
-                    <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 text-sm">
                         <span className="text-slate-500">
                             Page {data.meta.current_page} / {data.meta.last_page} — {data.meta.total} produits
                         </span>
@@ -223,4 +283,14 @@ export default function ProduitsList() {
             </div>
         </div>
     );
+}
+
+/** Le genre d'article, en pastille (tableau et cartes). */
+function BadgeType({ type }: { type: Produit['type'] }) {
+    const t = useT();
+
+    if (type === 'product') return <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700">{t('Produit')}</span>;
+    if (type === 'kit') return <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-xs text-indigo-700">{t('Kit')}</span>;
+
+    return <span className="rounded bg-violet-100 px-1.5 py-0.5 text-xs text-violet-700">{t('Service')}</span>;
 }

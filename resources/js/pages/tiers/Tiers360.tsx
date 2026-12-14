@@ -11,6 +11,7 @@ import { useT } from '@/lib/langue';
 import { useConfirmer } from '@/components/Confirmation';
 import MenuDeroulant, { type ElementMenu } from '@/components/MenuDeroulant';
 import MiniatureProduit from '@/components/MiniatureProduit';
+import OngletsPage from '@/components/OngletsPage';
 import Pagination from '@/components/Pagination';
 import { achatStatutClasses, achatStatutLabel } from '@/pages/achats/common';
 import ApercuVente from '@/pages/ventes/ApercuVente';
@@ -852,26 +853,15 @@ function FicheTiers({
             </div>
 
             {/* ---------------------------- onglets ----------------------------- */}
-            <div className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-white p-1">
-                {ONGLETS.map((o) => (
-                    <button
-                        key={o.cle}
-                        type="button"
-                        onClick={() => majParams({ onglet: o.cle === 'apercu' ? null : o.cle })}
-                        aria-pressed={onglet === o.cle}
-                        className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                            onglet === o.cle ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                        }`}
-                    >
-                        {o.label}
-                        {o.compte !== undefined && (
-                            <span className={onglet === o.cle ? 'ms-1.5 text-emerald-100' : 'ms-1.5 text-slate-400'}>
-                                {o.compte}
-                            </span>
-                        )}
-                    </button>
-                ))}
-            </div>
+            {/* L'onglet vit dans l'adresse, mais en REMPLAÇANT l'entrée
+                d'historique (majParams) : des boutons, pas des liens. */}
+            <OngletsPage
+                etiquette={t('Sections de la fiche')}
+                libelleListe={t('Section')}
+                actif={onglet}
+                onChoisir={(cle) => majParams({ onglet: cle === 'apercu' ? null : cle })}
+                onglets={ONGLETS.map((o) => ({ cle: o.cle, libelle: o.label, compte: o.compte }))}
+            />
 
             {/* ---------------------------- contenu ----------------------------- */}
             {onglet === 'apercu' && (
@@ -1032,7 +1022,7 @@ function FicheTiers({
                     {/* Un seul type proposé (fournisseur pur sans ventes) : un
                         filtre à une seule case ne filtre rien. */}
                     {!attenteVentes && typesOuverts.length > 1 && (
-                        <div role="group" aria-label={t('Type de pièce')} className="flex max-w-full gap-1.5 overflow-x-auto pb-1">
+                        <div role="group" aria-label={t('Type de pièce')} className="flex max-w-full flex-wrap gap-1.5">
                             {typesOuverts.map((type) => (
                                 <button
                                     key={type}

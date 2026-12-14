@@ -76,11 +76,12 @@ export default function CrmStats() {
 
     return (
         <div className="space-y-4">
-            <div className="flex max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white p-1 w-fit">
+            <div role="group" aria-label={t('Période')} className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1">
                 {PERIODES.map((p) => (
                     <button
                         key={p.key}
                         onClick={() => setPeriode(p.key)}
+                        aria-pressed={periode === p.key}
                         className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition ${
                             periode === p.key ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
                         }`}

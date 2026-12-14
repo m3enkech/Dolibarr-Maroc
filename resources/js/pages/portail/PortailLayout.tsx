@@ -1,7 +1,8 @@
-import { NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { usePortailAuth } from '@/lib/portail-auth';
 import { useT } from '@/lib/langue';
 import SelecteurLangue from '@/components/SelecteurLangue';
+import OngletsPage from '@/components/OngletsPage';
 
 /**
  * Coquille du portail acheteur. Volontairement différente de l'ERP : pas de
@@ -13,11 +14,9 @@ export default function PortailLayout() {
     const { grossiste } = useParams();
     const navigate = useNavigate();
     const t = useT();
-
-    const lien = ({ isActive }: { isActive: boolean }) =>
-        `rounded-lg px-3 py-2 text-sm font-medium transition ${
-            isActive ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-        }`;
+    const { pathname } = useLocation();
+    // La section : le segment qui suit le grossiste (`/portail/g/commandes/12` → commandes).
+    const section = pathname.split('/')[3] ?? '';
 
     return (
         <div className="min-h-screen bg-slate-50">
@@ -51,23 +50,22 @@ export default function PortailLayout() {
 
                 {/* Navigation propre à un grossiste : n'apparaît qu'une fois choisi. */}
                 {grossiste && (
-                    <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-4 pb-2">
-                        <NavLink to={`/portail/${grossiste}/catalogue`} className={lien}>
-                            {t('Catalogue')}
-                        </NavLink>
-                        <NavLink to={`/portail/${grossiste}/commandes`} className={lien}>
-                            {t('Mes commandes')}
-                        </NavLink>
-                        <NavLink to={`/portail/${grossiste}/factures`} className={lien}>
-                            {t('Mes factures')}
-                        </NavLink>
-                        <NavLink to={`/portail/${grossiste}/compte`} className={lien}>
-                            {t('Mon compte')}
-                        </NavLink>
-                        <NavLink to="/portail" className={lien} end>
-                            {t('Changer de grossiste')}
-                        </NavLink>
-                    </nav>
+                    // Pastilles repliables au bureau, liste déroulante au
+                    // téléphone (OngletsPage) : plus de rangée qui défile sous
+                    // l'en-tête collant.
+                    <OngletsPage
+                        etiquette={t('Espace client')}
+                        libelleListe={t('Section')}
+                        className="mx-auto max-w-5xl px-4 pb-2"
+                        actif={section}
+                        onglets={[
+                            { cle: 'catalogue', libelle: t('Catalogue'), vers: `/portail/${grossiste}/catalogue` },
+                            { cle: 'commandes', libelle: t('Mes commandes'), vers: `/portail/${grossiste}/commandes` },
+                            { cle: 'factures', libelle: t('Mes factures'), vers: `/portail/${grossiste}/factures` },
+                            { cle: 'compte', libelle: t('Mon compte'), vers: `/portail/${grossiste}/compte` },
+                            { cle: 'grossistes', libelle: t('Changer de grossiste'), vers: '/portail' },
+                        ]}
+                    />
                 )}
             </header>
 

@@ -1,5 +1,6 @@
-import { useEffect, useId } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import OngletsPage from '@/components/OngletsPage';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -72,7 +73,6 @@ const AVEC_PERIODE: readonly Section[] = ['balance', 'grand-livre', 'journaux', 
 const AVEC_COMPARAISON: readonly Section[] = ['etats', 'analyse-ventes'];
 
 export default function ComptaPage() {
-    const ids = useId();
     const navigate = useNavigate();
     const { can } = useAuth();
     const [searchParams] = useSearchParams();
@@ -152,69 +152,22 @@ export default function ComptaPage() {
             </div>
 
             {/*
-             * Navigation entre PAGES (des liens, aria-current="page") et non
-             * un jeu d'onglets ARIA : chaque page a son adresse. Les familles
-             * se replient sur plusieurs lignes au lieu de défiler. Sur un
-             * téléphone, une liste déroulante groupée prend moins de place
-             * qu'une quinzaine de boutons.
+             * Navigation entre PAGES (des liens, aria-current="page"), pas un
+             * jeu d'onglets ARIA : chaque page a son adresse. Au bureau, UNE
+             * ligne de trois menus « Saisie ▾ · États ▾ · Exercice ▾ » et la
+             * page en cours en clair, au lieu de trois lignes de pastilles ;
+             * sur téléphone, la liste déroulante groupée (voir OngletsPage).
              */}
-            <nav aria-label="Pages de la comptabilité" className="rounded-xl bg-white p-2 shadow-sm">
-                <div className="sm:hidden">
-                    <label htmlFor={`${ids}-section`} className="block px-1 pb-1 text-xs font-medium text-slate-600">
-                        Page
-                    </label>
-                    <select
-                        id={`${ids}-section`}
-                        value={section}
-                        onChange={(e) => navigate(lien(e.target.value))}
-                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    >
-                        {familles.map((f) => (
-                            <optgroup key={f.titre} label={f.titre}>
-                                {f.pages.map((p) => (
-                                    <option key={p.cle} value={p.cle}>
-                                        {p.label}
-                                    </option>
-                                ))}
-                            </optgroup>
-                        ))}
-                    </select>
-                </div>
-
-                <div className="flex flex-wrap gap-x-6 gap-y-2 max-sm:hidden">
-                    {familles.map((f, i) => (
-                        <div key={f.titre} className="min-w-0">
-                            <p id={`${ids}-famille-${i}`} className="px-2 pb-0.5 text-xs font-semibold text-slate-500">
-                                {f.titre}
-                            </p>
-                            <ul aria-labelledby={`${ids}-famille-${i}`} className="flex flex-wrap gap-1">
-                                {f.pages.map((p) => {
-                                    const actif = p.cle === section;
-
-                                    return (
-                                        <li key={p.cle}>
-                                            <Link
-                                                to={lien(p.cle)}
-                                                aria-current={actif ? 'page' : undefined}
-                                                // Page active : un fond ET un trait sous le libellé, tracé par la
-                                                // BORDURE d'un pseudo-élément (guide « tabs ») : en couleurs forcées,
-                                                // fonds et ombres disparaissent, la bordure reste (CanvasText).
-                                                className={`relative inline-flex min-h-9 items-center rounded-md px-3 text-sm font-medium transition ${
-                                                    actif
-                                                        ? 'bg-emerald-50 text-emerald-900 after:absolute after:inset-x-2 after:bottom-0 after:border-b-[3px] after:border-emerald-600 forced-colors:after:border-[CanvasText]'
-                                                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                                                }`}
-                                            >
-                                                {p.label}
-                                            </Link>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </div>
-                    ))}
-                </div>
-            </nav>
+            <OngletsPage
+                etiquette="Pages de la comptabilité"
+                libelleListe="Page"
+                menusAuBureau
+                actif={section}
+                familles={familles.map((f) => ({
+                    titre: f.titre,
+                    onglets: f.pages.map((p) => ({ cle: p.cle, libelle: p.label, vers: lien(p.cle) })),
+                }))}
+            />
 
             {AVEC_PERIODE.includes(section) && <FiltrePeriode periode={periode} avecComparaison={AVEC_COMPARAISON.includes(section)} />}
 

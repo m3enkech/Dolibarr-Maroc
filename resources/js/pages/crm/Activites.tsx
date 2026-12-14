@@ -98,12 +98,13 @@ export default function Activites() {
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div className="flex max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white p-1 w-fit">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div role="group" aria-label={t('Activités affichées')} className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1">
                     {([['a_faire', 'À faire'], ['tout', 'Tout l\'historique']] as const).map(([key, label]) => (
                         <button
                             key={key}
                             onClick={() => setVue(key)}
+                            aria-pressed={vue === key}
                             className={`shrink-0 whitespace-nowrap rounded-md px-4 py-1.5 text-sm font-medium transition ${
                                 vue === key ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
                             }`}

@@ -57,3 +57,20 @@ html:not(:lang(ar)) {
         min-width: 24px;
     }
 }
+
+/*
+ * Défilement horizontal DISCRET.
+ *
+ * Les tableaux larges qui restent des tableaux sur téléphone (balances,
+ * grand livre, stock…) défilent dans leur propre cadre. La barre par défaut de
+ * Windows — une gouttière grise pleine hauteur — mangeait le bas de chaque
+ * cadre et se lisait comme un défaut. Guide « customize-scrollbar-color-and-
+ * thickness » : `scrollbar-width` et `scrollbar-color` posés sur le conteneur
+ * qui défile, une barre fine sur une gouttière transparente. Elle reste
+ * visible (elle dit qu'il y a une suite) ; seule sa lourdeur disparaît.
+ * `:where()` : aucune spécificité, une classe posée sur un cadre l'emporte.
+ */
+:where(.overflow-x-auto, .overflow-auto) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-slate-300) transparent;
+}

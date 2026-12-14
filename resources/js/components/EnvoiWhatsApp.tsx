@@ -237,6 +237,15 @@ export async function abandonnerBrouillonsWhatsApp(): Promise<boolean> {
 }
 
 /**
+ * Vrai si un panneau porte un message retouché — sans rien demander. Pour un
+ * changement qu'on ne peut pas refuser (Précédent du navigateur) : l'écran
+ * laisse alors le panneau ouvert au lieu de le faire disparaître.
+ */
+export function brouillonsWhatsAppEnCours(): boolean {
+    return brouillons.size > 0;
+}
+
+/**
  * Ramène le haut du panneau en vue : le conteneur qui défile (feuille du bas,
  * surcouche, colonne de l'aperçu) gardait la position du bouton qui l'a ouvert.
  */

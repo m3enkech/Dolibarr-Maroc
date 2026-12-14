@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatMAD } from '@/lib/format';
+import OngletsPage from '@/components/OngletsPage';
 import ChargesRecurrentes from '@/pages/tresorerie/ChargesRecurrentes';
 import { dateFr, EN_FRANCAIS, signe, TYPES_OPERATION, TYPES_TRESORERIE } from '@/pages/tresorerie/commun';
 import DetailOperation from '@/pages/tresorerie/DetailOperation';
@@ -285,27 +286,19 @@ export default function TresoreriePage() {
             </div>
 
             {/* Les vues : des liens (l'adresse change), la vue en cours dite par
-                aria-current et marquée d'un trait, pas seulement d'une couleur. */}
-            <nav aria-label="Vues de la trésorerie" className="border-b border-slate-200">
-                {/* Défile seul sur un écran étroit, sans élargir la page. */}
-                <ul className="flex gap-1 overflow-x-auto">
-                    {VUES.map(([cle, texte]) => (
-                        <li key={cle} className="shrink-0">
-                            <Link
-                                to={avec({ vue: cle === 'position' ? null : cle, charge: null, operation: null })}
-                                aria-current={vue === cle ? 'page' : undefined}
-                                className={`block border-b-2 px-3 py-2 text-sm font-medium transition ${
-                                    vue === cle
-                                        ? 'border-emerald-600 text-emerald-700'
-                                        : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
-                                }`}
-                            >
-                                {texte}
-                            </Link>
-                        </li>
-                    ))}
-                </ul>
-            </nav>
+                aria-current et marquée d'un trait, pas seulement d'une couleur.
+                Repliées sur deux lignes au bureau, liste déroulante au téléphone
+                (OngletsPage) : plus de rangée qui défile. Écran en français. */}
+            <OngletsPage
+                etiquette="Vues de la trésorerie"
+                libelleListe="Vue"
+                actif={vue}
+                onglets={VUES.map(([cle, texte]) => ({
+                    cle,
+                    libelle: texte,
+                    vers: avec({ vue: cle === 'position' ? null : cle, charge: null, operation: null }),
+                }))}
+            />
 
             {/* Toujours présente ET affichée : une région d'état n'annonce que ce
                 qui change en elle, pas ce qui apparaît avec elle. Vide, elle ne

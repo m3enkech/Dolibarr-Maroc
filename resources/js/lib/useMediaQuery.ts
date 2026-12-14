@@ -3,6 +3,13 @@ import { useCallback, useSyncExternalStore } from 'react';
 /** Le palier `lg` de Tailwind (64 rem, 1024 px) : au-delà, la colonne ; en deçà, la feuille. */
 export const MEDIA_LG = '(min-width: 64rem)';
 
+/**
+ * Le palier `sm` (40 rem, 640 px) : en deçà, un TÉLÉPHONE. Les listes
+ * principales y passent en cartes empilées (components/CarteLigne), au lieu
+ * d'un tableau qu'il faudrait faire défiler de côté.
+ */
+export const MEDIA_SM = '(min-width: 40rem)';
+
 // Une liste par requête, partagée par tous les composants qui la suivent.
 const listes = new Map<string, MediaQueryList>();
 

@@ -9,6 +9,7 @@ import StockNiveaux from '@/pages/stock/StockNiveaux';
 import Transferts from '@/pages/stock/Transferts';
 import type { Entrepot } from '@/types';
 import { useT } from '@/lib/langue';
+import OngletsPage from '@/components/OngletsPage';
 
 const TABS = [
     { key: 'niveaux', label: 'Niveaux' },
@@ -43,19 +44,13 @@ export default function StockPage() {
                 </p>
             </div>
 
-            <div className="flex max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white p-1 w-fit">
-                {TABS.map(({ key, label }) => (
-                    <button
-                        key={key}
-                        onClick={() => setTab(key)}
-                        className={`shrink-0 whitespace-nowrap rounded-md px-4 py-1.5 text-sm font-medium transition ${
-                            tab === key ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                        }`}
-                    >
-                        {t(label)}
-                    </button>
-                ))}
-            </div>
+            <OngletsPage
+                etiquette={t('Sections du stock')}
+                libelleListe={t('Section')}
+                actif={tab}
+                onChoisir={(cle) => setTab(cle as TabKey)}
+                onglets={TABS.map(({ key, label }) => ({ cle: key, libelle: t(label) }))}
+            />
 
             {tab === 'niveaux' && <StockNiveaux entrepots={entrepots ?? []} />}
             {tab === 'mouvements' && <StockMouvements entrepots={entrepots ?? []} />}

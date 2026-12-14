@@ -15,12 +15,14 @@ import { Link, type To } from 'react-router-dom';
 /**
  * Un élément de menu : une ACTION (rappel), un LIEN (navigation — clic du
  * milieu et « ouvrir dans un onglet » restent possibles) ou un séparateur.
+ * `actuel` (lien) : la page affichée — aria-current="page" et une coche,
+ * pas la seule couleur (menus de familles d'OngletsPage).
  * `desactive` : visible mais inactif, et sauté par les flèches. `danger` :
  * en rouge — ce qui détruit ne doit pas ressembler à ce qui crée.
  */
 export type ElementMenu =
     | { genre: 'action'; cle: string; libelle: ReactNode; onChoisir: () => void; desactive?: boolean; danger?: boolean }
-    | { genre: 'lien'; cle: string; libelle: ReactNode; vers: To; desactive?: boolean; danger?: boolean }
+    | { genre: 'lien'; cle: string; libelle: ReactNode; vers: To; desactive?: boolean; danger?: boolean; actuel?: boolean }
     | { genre: 'separateur'; cle: string };
 
 type Choix = Exclude<ElementMenu, { genre: 'separateur' }>;
@@ -147,6 +149,9 @@ export default function MenuDeroulant({
     const nets = nettoyer(elements);
     const choix = nets.filter((e): e is Choix => e.genre !== 'separateur');
     const inactif = choix.every((e) => e.desactive);
+    // Une colonne de coches seulement dans un menu de NAVIGATION (un lien y
+    // porte `actuel`) : les menus d'actions gardent leurs libellés au bord.
+    const avecCoche = choix.some((e) => e.genre === 'lien' && e.actuel !== undefined);
 
     const ouvrir = (depuis: 'premier' | 'dernier') => {
         setCible(depuis);
@@ -428,10 +433,18 @@ export default function MenuDeroulant({
                                 to={element.vers}
                                 role="menuitem"
                                 tabIndex={-1}
+                                aria-current={element.actuel ? 'page' : undefined}
                                 onClick={() => choisir(element)}
                                 onMouseMove={survol}
-                                className={classesElement(element)}
+                                className={`${classesElement(element)} ${element.actuel ? 'font-medium text-emerald-800' : ''}`}
                             >
+                                {/* La coche dit « vous êtes ici » sans la couleur ; la
+                                    place est gardée sur les autres lignes, qui restent alignées. */}
+                                {avecCoche && (
+                                    <span aria-hidden className="me-2 inline-block w-3 shrink-0 text-emerald-600">
+                                        {element.actuel ? '✓' : ''}
+                                    </span>
+                                )}
                                 {element.libelle}
                             </Link>
                         ) : (

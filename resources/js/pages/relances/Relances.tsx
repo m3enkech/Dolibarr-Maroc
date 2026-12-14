@@ -4,6 +4,8 @@ import { api } from '@/lib/api';
 import { formatMAD } from '@/lib/format';
 import { BoutonWhatsApp } from '@/components/EnvoiWhatsApp';
 import type { RelanceLigne } from '@/types';
+import CarteLigne, { CartesVides, ListeCartes } from '@/components/CarteLigne';
+import { MEDIA_SM, useMediaQuery } from '@/lib/useMediaQuery';
 
 const NIVEAUX: Record<number, { label: string; classes: string }> = {
     1: { label: 'Rappel', classes: 'bg-blue-100 text-blue-700' },
@@ -31,7 +33,12 @@ function retardClasses(jours: number): string {
     return 'text-slate-700';
 }
 
-function RelanceRow({ ligne, onDone }: { ligne: RelanceLigne; onDone: () => void }) {
+/**
+ * Une facture à relancer : ligne de tableau au bureau, CARTE au téléphone
+ * (`carte`). Un seul composant pour les deux : le niveau choisi sur la ligne
+ * est un état propre à elle, il ne doit pas exister en deux exemplaires.
+ */
+function RelanceRow({ ligne, onDone, carte = false }: { ligne: RelanceLigne; onDone: () => void; carte?: boolean }) {
     const suggested = Math.min(3, (ligne.dernier_niveau ?? 0) + 1);
     // Le choix de l'utilisateur ne vaut que pour l'état de la ligne où il l'a
     // fait : une fois la relance passée (WhatsApp ou ✓), la liste relue avance
@@ -58,6 +65,84 @@ function RelanceRow({ ligne, onDone }: { ligne: RelanceLigne; onDone: () => void
         URL.revokeObjectURL(url);
     };
 
+    const derniere = (
+        <>
+            {ligne.dernier_niveau ? (
+                <>
+                    <span className={`rounded px-1.5 py-0.5 text-xs ${NIVEAUX[ligne.dernier_niveau].classes}`}>
+                        {NIVEAUX[ligne.dernier_niveau].label} ({ligne.nb_relances})
+                    </span>
+                    {ligne.derniere_relance && (
+                        <div className="mt-1 whitespace-nowrap text-xs text-slate-500">
+                            {dateCourte(ligne.derniere_relance)}
+                            {ligne.dernier_canal && ` · ${CANAUX[ligne.dernier_canal] ?? ligne.dernier_canal}`}
+                        </div>
+                    )}
+                </>
+            ) : (
+                <span className="text-xs text-slate-400">jamais relancé</span>
+            )}
+        </>
+    );
+
+    const actions = (
+        <div className={`flex flex-wrap items-center gap-2 ${carte ? '' : 'justify-end'}`}>
+            {/* Le niveau choisi sur la ligne sert de point de départ ; le
+                panneau permet encore d'en changer. Écran resté en
+                français : traduire={false}. */}
+            <BoutonWhatsApp
+                cible={{ type: 'relance', documentId: ligne.document_vente_id, code: ligne.code, niveau }}
+                traduire={false}
+                compact
+            />
+            <select
+                value={niveau}
+                aria-label="Niveau de relance"
+                onChange={(e) => setNiveau(parseInt(e.target.value, 10))}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs focus:border-emerald-500 focus:outline-none"
+            >
+                {Object.entries(NIVEAUX).map(([value, { label }]) => (
+                    <option key={value} value={value}>
+                        {label}
+                    </option>
+                ))}
+            </select>
+            <button
+                onClick={telechargerLettre}
+                className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+                ⬇ Lettre
+            </button>
+            <button
+                onClick={() => marquer.mutate()}
+                disabled={marquer.isPending}
+                className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
+            >
+                ✓ Relancé
+            </button>
+        </div>
+    );
+
+    if (carte) {
+        return (
+            <CarteLigne
+                code={ligne.code}
+                etat={<span className={`text-sm tabular-nums ${retardClasses(ligne.jours_retard)}`}>{ligne.jours_retard} j</span>}
+                titre={ligne.tiers ?? '—'}
+                details={
+                    <>
+                        <span className="block">
+                            Échéance <span className="tabular-nums">{ligne.date_echeance}</span>
+                        </span>
+                        <div className="mt-1">{derniere}</div>
+                    </>
+                }
+                montant={formatMAD(ligne.reste_a_payer)}
+                actions={actions}
+            />
+        );
+    }
+
     return (
         <tr className="hover:bg-slate-50">
             <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{ligne.code}</td>
@@ -69,65 +154,15 @@ function RelanceRow({ ligne, onDone }: { ligne: RelanceLigne; onDone: () => void
             <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-slate-900">
                 {formatMAD(ligne.reste_a_payer)}
             </td>
-            <td className="px-4 py-2.5">
-                {ligne.dernier_niveau ? (
-                    <>
-                        <span className={`rounded px-1.5 py-0.5 text-xs ${NIVEAUX[ligne.dernier_niveau].classes}`}>
-                            {NIVEAUX[ligne.dernier_niveau].label} ({ligne.nb_relances})
-                        </span>
-                        {ligne.derniere_relance && (
-                            <div className="mt-1 whitespace-nowrap text-xs text-slate-500">
-                                {dateCourte(ligne.derniere_relance)}
-                                {ligne.dernier_canal && ` · ${CANAUX[ligne.dernier_canal] ?? ligne.dernier_canal}`}
-                            </div>
-                        )}
-                    </>
-                ) : (
-                    <span className="text-xs text-slate-400">jamais relancé</span>
-                )}
-            </td>
-            <td className="px-4 py-2.5">
-                <div className="flex items-center justify-end gap-2">
-                    {/* Le niveau choisi sur la ligne sert de point de départ ; le
-                        panneau permet encore d'en changer. Écran resté en
-                        français : traduire={false}. */}
-                    <BoutonWhatsApp
-                        cible={{ type: 'relance', documentId: ligne.document_vente_id, code: ligne.code, niveau }}
-                        traduire={false}
-                        compact
-                    />
-                    <select
-                        value={niveau}
-                        onChange={(e) => setNiveau(parseInt(e.target.value, 10))}
-                        className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs focus:border-emerald-500 focus:outline-none"
-                    >
-                        {Object.entries(NIVEAUX).map(([value, { label }]) => (
-                            <option key={value} value={value}>
-                                {label}
-                            </option>
-                        ))}
-                    </select>
-                    <button
-                        onClick={telechargerLettre}
-                        className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-                    >
-                        ⬇ Lettre
-                    </button>
-                    <button
-                        onClick={() => marquer.mutate()}
-                        disabled={marquer.isPending}
-                        className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                    >
-                        ✓ Relancé
-                    </button>
-                </div>
-            </td>
+            <td className="px-4 py-2.5">{derniere}</td>
+            <td className="px-4 py-2.5">{actions}</td>
         </tr>
     );
 }
 
 export default function Relances() {
     const queryClient = useQueryClient();
+    const large = useMediaQuery(MEDIA_SM);
     const [au, setAu] = useState('');
 
     const { data, isLoading } = useQuery({
@@ -146,8 +181,8 @@ export default function Relances() {
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
                     <h1 className="text-xl font-semibold text-slate-900">Relances</h1>
                     <p className="mt-1 text-sm text-slate-500">
                         Factures échues non soldées — relancez et générez la lettre en un clic
@@ -161,7 +196,7 @@ export default function Relances() {
                 )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
                 <label className="text-sm text-slate-600">Arrêté au</label>
                 <input
                     type="date"
@@ -176,7 +211,25 @@ export default function Relances() {
                 )}
             </div>
 
-            <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
+            {!large ? (
+                <>
+                    {isLoading && <CartesVides>Chargement…</CartesVides>}
+                    {!isLoading && data?.length === 0 && <CartesVides>✓ Aucune facture échue impayée. Tout est à jour !</CartesVides>}
+                    {data && data.length > 0 && (
+                        <ListeCartes etiquette="Factures à relancer">
+                            {data.map((ligne) => (
+                                <RelanceRow key={ligne.document_vente_id} ligne={ligne} onDone={refresh} carte />
+                            ))}
+                        </ListeCartes>
+                    )}
+                </>
+            ) : (
+            <div
+                role="region"
+                aria-label="Factures à relancer"
+                tabIndex={0}
+                className="overflow-x-auto rounded-xl bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
                 <table className="w-full text-left text-sm">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
@@ -206,6 +259,7 @@ export default function Relances() {
                     </tbody>
                 </table>
             </div>
+            )}
         </div>
     );
 }

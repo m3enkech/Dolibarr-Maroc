@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
-import { formatMAD } from '@/lib/format';
+import { formatDate, formatMAD } from '@/lib/format';
+import { MEDIA_SM, useMediaQuery } from '@/lib/useMediaQuery';
+import CarteLigne, { CartesVides, ListeCartes } from '@/components/CarteLigne';
+import OngletsPage from '@/components/OngletsPage';
 import {
     ACHAT_TYPE_LABELS,
     ACHAT_TYPE_LABELS_PLURAL,
@@ -14,7 +17,8 @@ import type { AchatType, DocumentAchat, Paginated } from '@/types';
 const TABS: AchatType[] = ['commande', 'reception', 'facture'];
 
 export default function AchatsList() {
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [searchParams] = useSearchParams();
+    const large = useMediaQuery(MEDIA_SM);
     const type = (TABS.includes(searchParams.get('type') as AchatType)
         ? searchParams.get('type')
         : 'commande') as AchatType;
@@ -32,15 +36,16 @@ export default function AchatsList() {
         placeholderData: keepPreviousData,
     });
 
-    const switchTab = (tab: AchatType) => {
-        setSearchParams({ type: tab });
+    // Les onglets sont des liens (`?type=…`) : un autre type, par l'onglet
+    // comme par Précédent, repart de la page 1.
+    useEffect(() => {
         setPage(1);
-    };
+    }, [type]);
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
                     <h1 className="text-xl font-semibold text-slate-900">Achats</h1>
                     <p className="mt-1 text-sm text-slate-500">
                         Commandes fournisseurs, réceptions et factures
@@ -54,20 +59,15 @@ export default function AchatsList() {
                 </Link>
             </div>
 
-            <div className="flex items-center gap-3">
-                <div className="flex max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white p-1 w-fit">
-                    {TABS.map((tab) => (
-                        <button
-                            key={tab}
-                            onClick={() => switchTab(tab)}
-                            className={`shrink-0 whitespace-nowrap rounded-md px-4 py-1.5 text-sm font-medium transition ${
-                                type === tab ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                            }`}
-                        >
-                            {ACHAT_TYPE_LABELS_PLURAL[tab]}
-                        </button>
-                    ))}
-                </div>
+            <div className="flex flex-wrap items-center gap-3">
+                {/* Écran resté en français : libellés passés tels quels. */}
+                <OngletsPage
+                    etiquette="Types de pièces d'achat"
+                    libelleListe="Section"
+                    className="w-full sm:w-auto"
+                    actif={type}
+                    onglets={TABS.map((tab) => ({ cle: tab, libelle: ACHAT_TYPE_LABELS_PLURAL[tab], vers: `?type=${tab}` }))}
+                />
                 <input
                     value={search}
                     onChange={(e) => {
@@ -79,7 +79,47 @@ export default function AchatsList() {
                 />
             </div>
 
-            <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
+            {!large && (
+                <div className="space-y-3">
+                    {isLoading && <CartesVides>Chargement…</CartesVides>}
+                    {!isLoading && data?.data.length === 0 && <CartesVides>Aucun document. Créez le premier !</CartesVides>}
+                    {data && data.data.length > 0 && (
+                        <ListeCartes etiquette={ACHAT_TYPE_LABELS_PLURAL[type]}>
+                            {data.data.map((doc) => (
+                                <CarteLigne
+                                    key={doc.id}
+                                    code={doc.code}
+                                    etat={
+                                        <span className={`rounded px-1.5 py-0.5 text-xs ${achatStatutClasses(doc.statut)}`}>
+                                            {achatStatutLabel(doc)}
+                                        </span>
+                                    }
+                                    titre={doc.tiers?.name ?? '—'}
+                                    details={
+                                        <>
+                                            <span className="tabular-nums">{formatDate(doc.date_document)}</span>
+                                            {type === 'reception' && doc.entrepot?.name && <span className="block">{doc.entrepot.name}</span>}
+                                            {type === 'facture' && doc.ref_fournisseur && (
+                                                <span className="block">Réf. {doc.ref_fournisseur}</span>
+                                            )}
+                                        </>
+                                    }
+                                    montant={formatMAD(doc.total_ttc)}
+                                    vers={`/achats/${doc.id}`}
+                                />
+                            ))}
+                        </ListeCartes>
+                    )}
+                </div>
+            )}
+
+            <div
+                role={large ? 'region' : undefined}
+                aria-label={large ? ACHAT_TYPE_LABELS_PLURAL[type] : undefined}
+                tabIndex={large ? 0 : undefined}
+                className={`overflow-x-auto rounded-xl bg-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${large ? '' : 'empty:hidden'}`}
+            >
+                {large && (
                 <table className="w-full text-left text-sm">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
@@ -113,7 +153,7 @@ export default function AchatsList() {
                                         {doc.code}
                                     </Link>
                                 </td>
-                                <td className="px-4 py-3 text-slate-600">{doc.date_document}</td>
+                                <td className="px-4 py-3 text-slate-600">{formatDate(doc.date_document)}</td>
                                 <td className="px-4 py-3 font-medium text-slate-900">{doc.tiers?.name}</td>
                                 {type === 'reception' && (
                                     <td className="px-4 py-3 text-slate-600">{doc.entrepot?.name ?? '—'}</td>
@@ -133,6 +173,7 @@ export default function AchatsList() {
                         ))}
                     </tbody>
                 </table>
+                )}
 
                 {data && data.meta.last_page > 1 && (
                     <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm">
